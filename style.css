@@ -92,3 +92,9 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 
 /* Compact inline CC exception action in driver rows. */
 .warning-text button[data-cc-exception]{font-size:10px;line-height:1.2;padding:3px 6px;min-height:0;border-radius:4px;margin-left:3px;vertical-align:middle;}
+
+/* Employee records use the same persistent tab strip as vehicle records. */
+.employee-tabs{flex-wrap:nowrap;overflow-x:auto;flex-shrink:0;margin:0;}
+.employee-tabs button{white-space:nowrap;flex-shrink:0;}
+.employee-record-name{display:block;margin-top:7px;}
+#small-title:has(.employee-record-name) small{display:block;font-size:12px;font-weight:400;margin-top:5px;}
