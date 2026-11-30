@@ -83,3 +83,9 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 .overview-metric[data-gap="samsara"]{border-color:#cd5363}
 .overview-metric[data-gap="samsara"]>span:first-child,.overview-metric[data-gap="samsara"] strong{color:#ff8c95}
 @media(max-width:850px){.reconciliation-metric-grid{grid-template-columns:1fr}}
+/* Driver policy reports */
+.safety-green{color:#6bdb9b!important}.safety-yellow{color:#ffd16b!important}.safety-red{color:#ff8c95!important}
+.driver-caution{display:flex;align-items:center;gap:7px;border:1px solid currentColor;background:#102331;padding:9px 12px;border-radius:8px}.driver-caution small{color:inherit}
+.driver-safety-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:16px}.driver-safety-metrics>button{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:18px;border:1px solid currentColor;text-align:left}.driver-safety-metrics strong{font-size:28px}.driver-safety-metrics .selected{outline:2px solid currentColor;outline-offset:2px}.driver-safety-metrics small{color:inherit}
+.driver-report-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.driver-report-summary>div{background:#102331;padding:14px;border:1px solid #304b60;border-radius:8px}.driver-report-summary strong,.driver-report-summary small{display:block}.driver-report-summary small{margin-top:8px}.issue-comment{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:800px){.driver-safety-metrics,.driver-report-summary{grid-template-columns:1fr 1fr}}@media(max-width:480px){.driver-safety-metrics,.driver-report-summary{grid-template-columns:1fr}}

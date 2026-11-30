@@ -1,3 +1,4 @@
+import {buildDriverReport} from './driver-report.mjs';
 import {applyReviewPolicy} from './review-policy.mjs';
 import {syncServices} from './services.mjs';
 import {Buffer} from 'node:buffer';
@@ -90,7 +91,7 @@ export async function handleFleet(state,path,method,b){
  const send=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  const csvCell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
  async function run(){
-   if(path==='/api/bootstrap'&&method==='GET'){tx(()=>reconciliation.syncAssetCoverage());send(res,{slackEvents:all('slackEvents').slice(-300).reverse(),slackConnection:all('slackConnection')[0]||null,driverLinkChecks:planDriverLinks(active(),reconciliation.currentDrivers()),insuranceComparison:reconciliation.insuranceReport(),token,vehicles:active(),drivers:reconciliation.currentDrivers().map(driverWithFlags),archivedDrivers:all('drivers').filter(d=>d.archived).map(driverWithFlags),driverEvidence:all('driverEvidence'),assignmentEvidence:all('assignmentEvidence'),sourceTypes:reconciliation.sourceTypes,uploads:all('uploads').map(u=>({id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,acceptedAt:u.acceptedAt,status:u.status,storageAvailable:!!u.storagePath})),initialCCAvailable:false,sources:all('sources'),evidence:all('evidence'),issues:all('issues'),documents:all('documents').map(({base64,...d})=>d),audit:state.audit.slice(-300).reverse()});return;}
+   if(path==='/api/bootstrap'&&method==='GET'){tx(()=>reconciliation.syncAssetCoverage());send(res,{driverIssues:all('driverIssues'),slackEvents:all('slackEvents').slice(-300).reverse(),slackConnection:all('slackConnection')[0]||null,driverLinkChecks:planDriverLinks(active(),reconciliation.currentDrivers()),insuranceComparison:reconciliation.insuranceReport(),token,vehicles:active(),drivers:reconciliation.currentDrivers().map(driverWithFlags),archivedDrivers:all('drivers').filter(d=>d.archived).map(driverWithFlags),driverEvidence:all('driverEvidence'),assignmentEvidence:all('assignmentEvidence'),sourceTypes:reconciliation.sourceTypes,uploads:all('uploads').map(u=>({id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,acceptedAt:u.acceptedAt,status:u.status,storageAvailable:!!u.storagePath})),initialCCAvailable:false,sources:all('sources'),evidence:all('evidence'),issues:all('issues'),documents:all('documents').map(({base64,...d})=>d),audit:state.audit.slice(-300).reverse()});return;}
    const slackReview=path.match(/^\/api\/slack-events\/([^/]+)\/review$/);
    if(slackReview&&method==='POST'){
     const item=get('slackEvents',slackReview[1]);requireThat(item.status.startsWith('Needs'),'This notice is already resolved.',409);
@@ -135,6 +136,36 @@ export async function handleFleet(state,path,method,b){
      if(archived)for(const v of active().filter(v=>v.driverId===d.id||!v.driverId&&driverNameMatches(d,v.driver)))put('vehicles',{...v,driver:'',driverId:'',version:v.version+1,updatedAt:now()});
      audit(archived?'Driver archived':'Driver insurance review',null,d.name+': '+b.action+'. '+b.note.trim());}});
     send(res,{ok:true,count:items.length});return;
+   }
+   const reportMatch=path.match(/^\/api\/drivers\/([^/]+)\/report$/);
+   if(reportMatch){
+    const d=get('drivers',reportMatch[1]);
+    if(method==='GET'){send(res,buildDriverReport(d,all('vehicles'),state.audit,all('driverIssues')));return;}
+    if(method==='POST'){
+     version(d,b);
+     const today=now().slice(0,10),validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x&&x<=today;
+     if(b.action==='start-date'){
+      requireThat(validDate(b.driverSince),'Enter a valid driver start date, not in the future.');
+      tx(()=>{put('drivers',{...d,driverSince:b.driverSince,version:d.version+1,updatedAt:now()});audit('Driver start date',null,d.name+': confirmed driver start date '+b.driverSince,d);});
+     }else{
+      requireThat(['add','resolve'].includes(b.action),'Choose add or resolve.');
+      requireThat(typeof b.comment==='string'&&b.comment.trim().length>=3&&b.comment.length<=5000,'Enter a comment (3–5,000 characters).');
+      let issue;
+      if(b.action==='add'){
+       requireThat(!d.archived,'Restore the driver before adding a new issue.');
+       requireThat(['Speeding','Cellular device usage while driving','Unauthorized passengers','Misuse of company vehicle','Failure to maintain vehicle','Other'].includes(b.type),'Select an issue type.');
+       requireThat(['low','medium','high'].includes(b.severity),'Select a severity.');
+       requireThat(validDate(b.occurredOn),'Enter a valid issue date, not in the future.');
+       const vehicle=b.vehicleId?get('vehicles',b.vehicleId):null;
+       issue={id:randomUUID(),driverId:d.id,type:b.type,severity:b.severity,comment:b.comment.trim(),occurredOn:b.occurredOn,vehicleId:vehicle?.id||'',vehicleLabel:vehicle?[vehicle.unitNumber,vehicle.plate,vehicle.vin].filter(Boolean).join(' · '):'',status:'Open',createdAt:now(),version:1};
+      }else{
+       const oldIssue=get('driverIssues',b.issueId);requireThat(oldIssue.driverId===d.id,'Issue belongs to another driver.');version(oldIssue,{version:b.issueVersion});requireThat(oldIssue.status==='Open','Issue already resolved.',409);
+       issue={...oldIssue,status:'Resolved',resolution:b.comment.trim(),resolvedAt:now(),version:oldIssue.version+1};
+      }
+      tx(()=>{put('driverIssues',issue);put('drivers',{...d,version:d.version+1,updatedAt:now()});audit('Driver issue '+(b.action==='add'?'added':'resolved'),null,d.name+': '+issue.type+' · '+issue.severity+' · '+b.comment.trim(),issue);});
+     }
+     send(res,buildDriverReport(get('drivers',d.id),all('vehicles'),state.audit,all('driverIssues')));return;
+    }
    }
    const archiveMatch=path.match(/^\/api\/drivers\/([^/]+)\/archive$/);
    if(archiveMatch&&method==='POST'){

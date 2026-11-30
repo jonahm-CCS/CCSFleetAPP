@@ -87,3 +87,15 @@ test('shared state card upload validates state and PDF, replaces only matching s
  await request(s,'/api/documents','POST',{vehicleId:v.id,filename:'vehicle.pdf',base64});
  assert.equal(s.records.documents.length,original+1);assert.equal(s.records.documents.at(-1).vehicleId,v.id);
 });
+test('driver issues persist, validate severity, resolve with version checks, and keep history',async()=>{
+ const s=seed(),d=(await request(s,'/api/driver-register','POST',{name:'Safety Test Driver'})).json,path=`/api/drivers/${d.id}/report`;
+ const body={action:'add',version:d.version,type:'Speeding',severity:'high',comment:'Samsara speeding report reviewed',occurredOn:'2026-01-02'};
+ const r=(await request(s,path,'POST',body)).json;assert.equal(r.issues.length,1);assert.equal(r.issues[0].severity,'high');assert.equal(r.vehicles.length,0);
+ await assert.rejects(()=>request(s,path,'POST',body),/changed/);
+ await assert.rejects(()=>request(s,path,'POST',{...body,version:r.driver.version,severity:'invalid'}),/severity/);
+ const start=(await request(s,path,'POST',{action:'start-date',version:r.driver.version,driverSince:'2025-04-12'})).json;assert.equal(start.driverSince,'2025-04-12');
+ const resolved=(await request(s,path,'POST',{action:'resolve',version:start.driver.version,issueId:r.issues[0].id,issueVersion:1,comment:'Coaching completed'})).json;
+ assert.equal(resolved.issues[0].status,'Resolved');assert.equal(resolved.issues[0].comment,body.comment);assert.equal(resolved.issues[0].resolution,'Coaching completed');
+ const boot=(await request(s,'/api/bootstrap')).json;assert.equal(boot.driverIssues.length,1);
+ await assert.rejects(()=>request(s,path,'POST',{action:'start-date',version:resolved.driver.version,driverSince:'2099-01-01'}),/valid driver start/);
+});
