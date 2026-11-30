@@ -72,3 +72,18 @@ test('cancel requires confirmation and cannot cancel accepted or replace pending
 });
 test('Slack inspection linking preserves checks and refuses replay or stale versions',async()=>{const s=seed();await request(s,'/api/bootstrap');const v=s.records.vehicles[0],checks=structuredClone(v.checks);s.records.slackEvents=[{id:'check',type:'vehicle-check',status:'Needs review',text:'Windshield cracked',files:[],url:'https://ccs-valettrash.slack.com/archives/C0A65AH12BU/p123',messageAt:'123'}];await assert.rejects(()=>request(s,'/api/slack-events/check/review','POST',{action:'link-check',vehicleId:v.id,version:-1}),/changed/);await request(s,'/api/slack-events/check/review','POST',{action:'link-check',vehicleId:v.id,version:v.version});const current=s.records.vehicles.find(x=>x.id===v.id);assert.deepEqual(current.checks,checks);assert.equal(current.slackInspections.length,1);await assert.rejects(()=>request(s,'/api/slack-events/check/review','POST',{action:'link-check',vehicleId:v.id,version:current.version}),/resolved/);});
 test('Slack swap uses assignment rules and keeps Services pooled',async()=>{const s=seed();const d=s.records.drivers.find(d=>!d.archived&&!d.isServiceDriver),v=s.records.vehicles.find(v=>v.section==='Services');s.records.slackEvents=[{id:'swap',type:'driver-swap',status:'Needs review'}];await assert.rejects(()=>request(s,'/api/slack-events/swap/review','POST',{action:'swap',vehicleId:v.id,driverId:d.id,version:v.version,confirmAssignment:true,assignmentVersions:Object.fromEntries(s.records.vehicles.map(v=>[v.id,v.version]))}));assert.equal(s.records.slackEvents[0].status,'Needs review');});
+test('shared state card upload validates state and PDF, replaces only matching state, keeps prior history',async()=>{
+ const s=seed(),base64=Buffer.from('%PDF-1.7\nfixture').toString('base64');
+ const post=plateState=>request(s,'/api/state-insurance-cards','POST',{plateState,filename:'Fleet.pdf',base64});
+ const first=(await post(' nc ')).json.id,ga=(await post('GA')).json.id,next=(await post('NC')).json.id;
+ const documents=(await request(s,'/api/bootstrap')).json.documents;
+ assert.equal(documents.find(d=>d.id===first).active,false);
+ assert.equal(documents.find(d=>d.id===first).replacedBy,next);
+ assert.equal(documents.find(d=>d.id===ga).active,true);
+ const card=documents.find(d=>d.id===next);assert.equal(card.plateState,'NC');assert.equal(card.scope,'plate-state-insurance');assert.equal(card.vehicleId,undefined);assert.equal(card.base64,undefined);
+ await assert.rejects(()=>post('ZZ'),/plate state/);
+ await assert.rejects(()=>request(s,'/api/state-insurance-cards','POST',{plateState:'NC',filename:'bad.pdf',base64:Buffer.from('not pdf').toString('base64')}),/valid PDF/);
+ const original=s.records.documents.length,v=s.records.vehicles[0];
+ await request(s,'/api/documents','POST',{vehicleId:v.id,filename:'vehicle.pdf',base64});
+ assert.equal(s.records.documents.length,original+1);assert.equal(s.records.documents.at(-1).vehicleId,v.id);
+});
