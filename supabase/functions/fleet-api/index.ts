@@ -1,3 +1,4 @@
+import {notifyDriverIssue,saveDelivery} from './slack-notifications.mjs';
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {Buffer} from 'node:buffer';
 import {handleFleet} from './engine.mjs';
@@ -9,6 +10,7 @@ Deno.serve(async req=>{
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
  try{
   const path=new URL(req.url).pathname.replace(/^.*\/fleet-api/,'');
+  if(path==='/api/slack-notifications/status'&&req.method==='GET')return json({configured:!!Deno.env.get('FLEET_SLACK_BOT_TOKEN'),channel:'fleet-management-ops'});
   if(path==='/health')return json({ok:true,storage:'Supabase',version:'1.0.0'});
   if(!['GET','POST','PUT'].includes(req.method))return json({error:'Method not allowed'},405);
   let body;
@@ -31,7 +33,9 @@ Deno.serve(async req=>{
    const {data:file,error:err}=await db.storage.from('fleet-files').download(record.storagePath);if(err)throw err;
    return new Response(file,{headers:{...cors,'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename="${record.filename}"`}});
   }
+  const previousNotifications=new Map((state.records.driverIssues||[]).map((i:any)=>[i.id,i.notification?.status]));
   const result=await handleFleet(state,path,req.method,body);
+  const notifications=(state.records.driverIssues||[]).filter((i:any)=>i.notification?.status==='Sending'&&previousNotifications.get(i.id)!=='Sending');
   for(const kind of ['uploads','documents'])for(const record of state.records[kind]||[]){
    if(record.base64){
     const storagePath=kind+'/'+record.id+'/'+record.filename;
@@ -42,6 +46,10 @@ Deno.serve(async req=>{
   if(JSON.stringify(state)!==before){
    const {error:saveError}=await db.rpc('fleet_commit',{expected_revision:row.revision,next_payload:state});
    if(saveError){if(saveError.code==='40001')return json({error:'Another employee saved changes. Refresh, reopen this item, and retry. Your changes were not saved.'},409);throw saveError;}
+  }
+  for(const issue of notifications){
+   const delivery=await notifyDriverIssue(issue,Deno.env.get('FLEET_SLACK_BOT_TOKEN'));
+   await saveDelivery(db,issue.id,delivery);
   }
   return new Response(result.body,{status:result.status,headers:{...result.headers,...cors}});
  }catch(e){console.error(e);return json({error:e.status?e.message:'Shared storage request failed. Retry shortly; if it continues, contact the fleet administrator.'},e.status||500);}

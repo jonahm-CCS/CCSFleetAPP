@@ -99,3 +99,12 @@ test('driver issues persist, validate severity, resolve with version checks, and
  const boot=(await request(s,'/api/bootstrap')).json;assert.equal(boot.driverIssues.length,1);
  await assert.rejects(()=>request(s,path,'POST',{action:'start-date',version:resolved.driver.version,driverSince:'2099-01-01'}),/valid driver start/);
 });
+test('notification retry claims only failed issues and does not add duplicate issue records',async()=>{
+ const s=seed(),d=(await request(s,'/api/driver-register','POST',{name:'Notification Test'})).json,path=`/api/drivers/${d.id}/report`;
+ let r=(await request(s,path,'POST',{action:'add',version:d.version,type:'Speeding',severity:'medium',comment:'Notification test',occurredOn:'2026-01-02'})).json;
+ const issue=s.records.driverIssues.find(i=>i.id===r.issues[0].id);assert.equal(issue.notification.status,'Sending');assert.equal(issue.driverName,d.name);
+ await assert.rejects(()=>request(s,path,'POST',{action:'notify',issueId:issue.id,version:r.driver.version}),/Only failed/);
+ issue.notification={status:'Failed'};
+ r=(await request(s,path,'POST',{action:'notify',issueId:issue.id,version:r.driver.version})).json;
+ assert.equal(r.issues.length,1);assert.equal(r.issues[0].notification.status,'Sending');
+});

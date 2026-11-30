@@ -144,7 +144,10 @@ export async function handleFleet(state,path,method,b){
     if(method==='POST'){
      version(d,b);
      const today=now().slice(0,10),validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x&&x<=today;
-     if(b.action==='start-date'){
+     if(b.action==='notify'){
+      const issue=get('driverIssues',b.issueId);requireThat(issue.driverId===d.id,'Issue belongs to another driver.');requireThat(issue.notification?.status==='Failed','Only failed notifications can be retried.',409);
+      tx(()=>{put('driverIssues',{...issue,notification:{status:'Sending'}});put('drivers',{...d,version:d.version+1,updatedAt:now()});});
+     }else if(b.action==='start-date'){
       requireThat(validDate(b.driverSince),'Enter a valid driver start date, not in the future.');
       tx(()=>{put('drivers',{...d,driverSince:b.driverSince,version:d.version+1,updatedAt:now()});audit('Driver start date',null,d.name+': confirmed driver start date '+b.driverSince,d);});
      }else{
@@ -157,7 +160,7 @@ export async function handleFleet(state,path,method,b){
        requireThat(['low','medium','high'].includes(b.severity),'Select a severity.');
        requireThat(validDate(b.occurredOn),'Enter a valid issue date, not in the future.');
        const vehicle=b.vehicleId?get('vehicles',b.vehicleId):null;
-       issue={id:randomUUID(),driverId:d.id,type:b.type,severity:b.severity,comment:b.comment.trim(),occurredOn:b.occurredOn,vehicleId:vehicle?.id||'',vehicleLabel:vehicle?[vehicle.unitNumber,vehicle.plate,vehicle.vin].filter(Boolean).join(' · '):'',status:'Open',createdAt:now(),version:1};
+       issue={id:randomUUID(),driverId:d.id,driverName:d.name,notification:{status:'Sending'},type:b.type,severity:b.severity,comment:b.comment.trim(),occurredOn:b.occurredOn,vehicleId:vehicle?.id||'',vehicleLabel:vehicle?[vehicle.unitNumber,vehicle.plate,vehicle.vin].filter(Boolean).join(' · '):'',status:'Open',createdAt:now(),version:1};
       }else{
        const oldIssue=get('driverIssues',b.issueId);requireThat(oldIssue.driverId===d.id,'Issue belongs to another driver.');version(oldIssue,{version:b.issueVersion});requireThat(oldIssue.status==='Open','Issue already resolved.',409);
        issue={...oldIssue,status:'Resolved',resolution:b.comment.trim(),resolvedAt:now(),version:oldIssue.version+1};

@@ -30,3 +30,13 @@ Workflow detection currently recognizes the Vehicle Check question “Who is the
 The receiver commits before acknowledging delivery; timeouts return an error for Slack to retry. Deduplication and revision checks prevent repeated or concurrent deliveries overwriting one another. Monitor delivery latency and errors after enabling.
 
 The ChatGPT Slack connection is separate from this persistent Slack app subscription.
+
+## Outbound driver issue notifications
+
+New driver issue reports post to **#fleet-management-ops** (`C0A65AH12BU`) after the fleet record is successfully saved. Resolving an issue or changing a driver start date does not post a new issue alert.
+
+1. In **CCS Fleet Sync → OAuth & Permissions**, add the bot scope `chat:write` and reinstall the app to the workspace.
+2. Copy the **Bot User OAuth Token** into Supabase → Edge Functions → Secrets as `FLEET_SLACK_BOT_TOKEN`. Keep the token out of chat and GitHub. The bot must be a member of fleet-management-ops.
+3. `/api/slack-notifications/status` reports whether a token is configured (never its value). A real report verifies permissions and channel access.
+
+Each saved issue shows Slack delivery status. A rejected or unconfigured notification can be retried from the report without creating a duplicate issue. Ambiguous timeouts remain Unknown (or Sending if execution was interrupted); check the channel before manual recovery. Saving an issue is independent of Slack delivery. Incoming event verification still uses the separate Signing Secret.
