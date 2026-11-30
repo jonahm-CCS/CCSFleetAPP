@@ -87,7 +87,7 @@ export async function handleFleet(state,path,method,b){
  }
  const ccDriverIds=()=>{const source=all('sources').find(s=>s.id==='cc');return new Set(all('driverEvidence').filter(e=>e.sourceId==='cc'&&e.uploadId===source?.lastAcceptedUploadId).map(e=>e.driverId));};
  const ccIdsForFlags=ccDriverIds();
- const driverWithFlags=d=>({...d,inCC:ccIdsForFlags.has(d.id),ccStatus:ccIdsForFlags.has(d.id)?'In CC':'Not in CC'});
+ const driverWithFlags=d=>({...d,inCC:ccIdsForFlags.has(d.id),ccStatus:ccIdsForFlags.has(d.id)?'In CC':d.ccException?.active?'CC exception':'Not in CC'});
  const send=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  const csvCell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
  async function run(){
@@ -142,11 +142,19 @@ export async function handleFleet(state,path,method,b){
     requireThat(typeof b.note==='string'&&b.note.trim().length>=3&&b.note.length<=5000,'Enter a review note.');
     const activeIds=new Set(reconciliation.currentDrivers().map(d=>d.id)),ccIds=ccDriverIds(),report=reconciliation.insuranceReport();
     const missingIds=new Set(report?.add.map(d=>d.id)||[]);const items=[...new Set(b.ids)].map(id=>get('drivers',id));
-    for(const d of items){version(d,{version:b.versions?.[d.id]});requireThat(activeIds.has(d.id)&&!d.archived,'A selected driver is no longer active. Refresh and retry.',409);requireThat(b.context==='not-cc'?!ccIds.has(d.id):missingIds.has(d.id),'A selected driver is no longer in this comparison list. Refresh and retry.',409);}
+    for(const d of items){version(d,{version:b.versions?.[d.id]});requireThat(activeIds.has(d.id)&&!d.archived,'A selected driver is no longer active. Refresh and retry.',409);requireThat(b.context==='not-cc'?!ccIds.has(d.id)&&!d.ccException?.active:missingIds.has(d.id),'A selected driver is no longer in this comparison list. Refresh and retry.',409);}
     tx(()=>{for(const d of items){const archived=b.action==='archive';put('drivers',{...d,...(archived?{archived:true,archivedAt:now(),archiveNote:b.note.trim(),statusHistory:[...(d.statusHistory||[]),{archived:true,note:b.note.trim(),at:now()}]}:{insuranceAction:b.action==='insurance-add'?'Needs insurance addition':'Keep active; reviewed',insuranceActionAt:now()}),version:d.version+1,updatedAt:now()});
      if(archived)for(const v of active().filter(v=>v.driverId===d.id||!v.driverId&&driverNameMatches(d,v.driver)))put('vehicles',{...v,driver:'',driverId:'',version:v.version+1,updatedAt:now()});
      audit(archived?'Driver archived':'Driver insurance review',null,d.name+': '+b.action+'. '+b.note.trim());}});
     send(res,{ok:true,count:items.length});return;
+   }
+   const exceptionMatch=path.match(/^\/api\/drivers\/([^/]+)\/cc-exception$/);
+   if(exceptionMatch&&method==='POST'){
+    const d=get('drivers',exceptionMatch[1]);version(d,b);
+    requireThat(typeof b.active==='boolean','Choose add or remove exception.');
+    requireThat(typeof b.comment==='string'&&b.comment.trim().length>=3&&b.comment.length<=5000,'A comment is required (3–5,000 characters).');
+    const entry={active:b.active,comment:b.comment.trim(),at:now()};
+    tx(()=>{put('drivers',{...d,ccException:entry,ccExceptionHistory:[...(d.ccExceptionHistory||[]),entry],version:d.version+1,updatedAt:now()});audit('CC exception '+(b.active?'added':'removed'),null,d.name+': '+entry.comment,d);});send(res,{ok:true});return;
    }
    const reportMatch=path.match(/^\/api\/drivers\/([^/]+)\/report$/);
    if(reportMatch){

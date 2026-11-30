@@ -123,3 +123,13 @@ test('Slack swap rejects stale driver and accepts confirmed current driver assig
  await assert.rejects(()=>request(s,'/api/slack-events/swap/review','POST',body),/changed/);
  await request(s,'/api/slack-events/swap/review','POST',{...body,driverVersion:d.version});assert.equal(s.records.vehicles.find(x=>x.id===v.id).driverId,d.id);
 });
+test('CC exceptions require comments, preserve true membership, retain history and guard versions',async()=>{
+ const s=seed(),d=(await request(s,'/api/driver-register','POST',{name:'Special Case Driver'})).json,path=`/api/drivers/${d.id}/cc-exception`;
+ await assert.rejects(()=>request(s,path,'POST',{version:d.version,active:true,comment:''}),/comment/);
+ await request(s,path,'POST',{version:d.version,active:true,comment:'Special case, CC account not needed'});
+ let saved=(await request(s,'/api/bootstrap')).json.drivers.find(x=>x.id===d.id);assert.equal(saved.inCC,false);assert.equal(saved.ccStatus,'CC exception');assert.equal(saved.ccExceptionHistory.length,1);
+ await assert.rejects(()=>request(s,path,'POST',{version:d.version,active:false,comment:'Remove'}),/changed/);
+ await assert.rejects(()=>request(s,'/api/drivers/bulk-review','POST',{ids:[d.id],versions:{[d.id]:saved.version},context:'not-cc',action:'archive',note:'stale cleanup selection'}),/no longer/);
+ await request(s,path,'POST',{version:saved.version,active:false,comment:'Now expected to join CC'});
+ saved=(await request(s,'/api/bootstrap')).json.drivers.find(x=>x.id===d.id);assert.equal(saved.ccStatus,'Not in CC');assert.equal(saved.ccExceptionHistory.length,2);assert.equal(saved.ccExceptionHistory[0].comment,'Special case, CC account not needed');
+});
