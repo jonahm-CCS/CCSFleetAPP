@@ -18,12 +18,12 @@ The app has a **Slack updates** inbox and a **Slack inspections** tab on each ve
 Only workspace `T05KD0PN5K9`, channel `C0A65AH12BU` is accepted. Signed requests are required. Only the verified CCS employee notification bot (`U0B585HSK28`) can automatically change employee status.
 
 - **Employee activated:** adds a driver without requiring CC or insurance, or restores a uniquely matched existing driver. Existing identity conflicts go to review.
-- **Employee deactivated:** archives the uniquely matched driver and releases their fixed vehicle assignment. History is retained.
+- **Employee deactivated:** always waits for review. The inbox suggests close name matches; confirming deactivation archives the selected driver and releases their fixed assignments. History is retained.
 - **Fleet Change of User:** captured for review. Select the vehicle and incoming driver, then apply the swap using the existing assignment safeguards.
 - **Vehicle Check:** captured for review. Select the vehicle to attach the report. Its Slack link opens photos and discussion. Complete the physical verification checklist separately; a partial report does not verify every check.
 - Services vehicles keep pooled assignments. Duplicate employee notices are ignored. Messages older than enablement or a newer driver update are not automatically applied. Ordinary chatter, edits, and thread replies are ignored.
 
-For employee notices requiring review, use Driver Register to resolve the identity or archive/restore, then dismiss the notice. No historical channel messages are imported automatically.
+For employee notices requiring review, choose a suggested or existing driver directly in Slack updates and confirm the status change. Add missing drivers or vehicles from the notice, then confirm. Swaps check the driver is active; archived drivers can be restored before assigning the vehicle. No historical channel messages are imported automatically.
 
 Workflow detection currently recognizes the Vehicle Check question “Who is the current driver?” and swap messages containing “Fleet Change of User” or “New Responsible User”. If the swap workflow uses another message format, supply one example so the parser can be extended. Photos stay in Slack and require Slack access.
 

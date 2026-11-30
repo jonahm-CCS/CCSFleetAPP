@@ -71,7 +71,7 @@ test('cancel requires confirmation and cannot cancel accepted or replace pending
  assert.ok((await request(s,'/api/bootstrap')).json.drivers.some(x=>x.name==='Rollback New Person'));
 });
 test('Slack inspection linking preserves checks and refuses replay or stale versions',async()=>{const s=seed();await request(s,'/api/bootstrap');const v=s.records.vehicles[0],checks=structuredClone(v.checks);s.records.slackEvents=[{id:'check',type:'vehicle-check',status:'Needs review',text:'Windshield cracked',files:[],url:'https://ccs-valettrash.slack.com/archives/C0A65AH12BU/p123',messageAt:'123'}];await assert.rejects(()=>request(s,'/api/slack-events/check/review','POST',{action:'link-check',vehicleId:v.id,version:-1}),/changed/);await request(s,'/api/slack-events/check/review','POST',{action:'link-check',vehicleId:v.id,version:v.version});const current=s.records.vehicles.find(x=>x.id===v.id);assert.deepEqual(current.checks,checks);assert.equal(current.slackInspections.length,1);await assert.rejects(()=>request(s,'/api/slack-events/check/review','POST',{action:'link-check',vehicleId:v.id,version:current.version}),/resolved/);});
-test('Slack swap uses assignment rules and keeps Services pooled',async()=>{const s=seed();const d=s.records.drivers.find(d=>!d.archived&&!d.isServiceDriver),v=s.records.vehicles.find(v=>v.section==='Services');s.records.slackEvents=[{id:'swap',type:'driver-swap',status:'Needs review'}];await assert.rejects(()=>request(s,'/api/slack-events/swap/review','POST',{action:'swap',vehicleId:v.id,driverId:d.id,version:v.version,confirmAssignment:true,assignmentVersions:Object.fromEntries(s.records.vehicles.map(v=>[v.id,v.version]))}));assert.equal(s.records.slackEvents[0].status,'Needs review');});
+test('Slack swap uses assignment rules and keeps Services pooled',async()=>{const s=seed();const d=s.records.drivers.find(d=>!d.archived&&!d.isServiceDriver),v=s.records.vehicles.find(v=>v.section==='Services');s.records.slackEvents=[{id:'swap',type:'driver-swap',status:'Needs review'}];await assert.rejects(()=>request(s,'/api/slack-events/swap/review','POST',{action:'swap',confirmed:true,driverVersion:d.version,vehicleId:v.id,driverId:d.id,version:v.version,confirmAssignment:true,assignmentVersions:Object.fromEntries(s.records.vehicles.map(v=>[v.id,v.version]))}));assert.equal(s.records.slackEvents[0].status,'Needs review');});
 test('shared state card upload validates state and PDF, replaces only matching state, keeps prior history',async()=>{
  const s=seed(),base64=Buffer.from('%PDF-1.7\nfixture').toString('base64');
  const post=plateState=>request(s,'/api/state-insurance-cards','POST',{plateState,filename:'Fleet.pdf',base64});
@@ -107,4 +107,19 @@ test('notification retry claims only failed issues and does not add duplicate is
  issue.notification={status:'Failed'};
  r=(await request(s,path,'POST',{action:'notify',issueId:issue.id,version:r.driver.version})).json;
  assert.equal(r.issues.length,1);assert.equal(r.issues[0].notification.status,'Sending');
+});
+test('Slack deactivation requires confirmation, releases assignment, keeps history and prevents replay',async()=>{
+ const s=seed();const d=(await request(s,'/api/driver-register','POST',{name:'Slack Reviewed Person'})).json,v=s.records.vehicles.find(v=>v.section!=='Services');v.driverId=d.id;v.driver=d.name;
+ s.records.slackEvents=[{id:'deactivate',type:'deactivated',status:'Needs review',url:'https://slack.test'}];
+ const body={action:'deactivate',driverId:d.id,driverVersion:d.version};
+ await assert.rejects(()=>request(s,'/api/slack-events/deactivate/review','POST',body),/Confirm/);
+ await request(s,'/api/slack-events/deactivate/review','POST',{...body,confirmed:true});
+ assert.equal(s.records.drivers.find(x=>x.id===d.id).archived,true);assert.equal(s.records.vehicles.find(x=>x.id===v.id).driverId,'');assert.equal(s.records.slackEvents[0].status,'Reviewed');
+ await assert.rejects(()=>request(s,'/api/slack-events/deactivate/review','POST',{...body,confirmed:true}),/already resolved/);
+});
+test('Slack swap rejects stale driver and accepts confirmed current driver assignment',async()=>{
+ const s=seed();const d=(await request(s,'/api/driver-register','POST',{name:'Slack Incoming Driver'})).json,v=s.records.vehicles.find(v=>v.section!=='Services'&&!v.isServiceVehicle&&v.operationalState!=='Disposed');s.records.slackEvents=[{id:'swap',type:'driver-swap',status:'Needs review'}];
+ const body={action:'swap',confirmed:true,driverId:d.id,driverVersion:999,vehicleId:v.id,version:v.version,confirmAssignment:true,assignmentVersions:Object.fromEntries(s.records.vehicles.map(v=>[v.id,v.version]))};
+ await assert.rejects(()=>request(s,'/api/slack-events/swap/review','POST',body),/changed/);
+ await request(s,'/api/slack-events/swap/review','POST',{...body,driverVersion:d.version});assert.equal(s.records.vehicles.find(x=>x.id===v.id).driverId,d.id);
 });

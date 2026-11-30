@@ -34,7 +34,7 @@ Deno.serve(async req=>{
  const trusted=e.user==='U0B585HSK28';
  const start=Number(Deno.env.get('FLEET_SLACK_START_TS')||Infinity);
  const ds=state.records.drivers.filter((d:any)=>!d.voidedByUpload&&String(d.name).trim().toLowerCase()===name.toLowerCase());
- if(trusted&&Number(e.ts)>=start&&['activated','deactivated'].includes(type)&&name&&date){
+ if(trusted&&Number(e.ts)>=start&&type==='activated'&&name&&date){
   if(ds.length===1){const d=ds[0];item.driverId=d.id;
    if(Number(e.ts)<=Number(d.lastSlackEmployeeTs||0)||Date.parse(d.updatedAt||'')>Number(e.ts)*1000)item.status='Ignored older notice';
    else {if(!!d.archived!==(type==='deactivated'))await handleFleet(state,`/api/drivers/${d.id}/archive`,'POST',{version:d.version,archived:type==='deactivated',note:`Slack ${type}: ${date}. ${item.url}`});

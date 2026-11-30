@@ -95,12 +95,23 @@ export async function handleFleet(state,path,method,b){
    const slackReview=path.match(/^\/api\/slack-events\/([^/]+)\/review$/);
    if(slackReview&&method==='POST'){
     const item=get('slackEvents',slackReview[1]);requireThat(item.status.startsWith('Needs'),'This notice is already resolved.',409);
-    requireThat(['dismiss','link-check','swap'].includes(b.action),'Choose a review action.');
+    requireThat(['dismiss','link-check','swap','deactivate','activate','restore'].includes(b.action),'Choose a review action.');
     tx(()=>{
-     if(b.action!=='dismiss'){
+     if(['deactivate','activate','restore'].includes(b.action)){
+      requireThat(b.confirmed===true,'Confirm the driver status change.');
+      requireThat(b.action==='deactivate'?item.type==='deactivated':b.action==='activate'?item.type==='activated':item.type==='driver-swap','Action does not match this notice.');
+      const d=get('drivers',b.driverId);version(d,{version:b.driverVersion});const archived=b.action==='deactivate';
+      const next={...d,archived,version:d.version+1,updatedAt:now(),...(archived?{archivedAt:now(),archiveNote:'Confirmed Slack deactivation: '+item.url}:{restoredAt:now()}),statusHistory:[...(d.statusHistory||[]),{archived,note:'Confirmed Slack notice: '+item.url,at:now()}]};
+      put('drivers',next);
+      if(archived)for(const v of active().filter(v=>v.driverId===d.id||!v.driverId&&driverNameMatches(d,v.driver))){const released={...v,driver:'',driverId:'',version:v.version+1,updatedAt:now()};put('vehicles',released);audit('Slack driver assignment released',released,item.url,v);}
+      item.driverId=d.id;audit('Slack driver status confirmed',null,d.name+': '+b.action,d);
+     }else if(b.action!=='dismiss'){
       const v=get('vehicles',b.vehicleId);version(v,b);
+      requireThat(!v.mergedInto&&v.operationalState!=='Disposed','Choose a current vehicle.');
       if(b.action==='swap'){
        requireThat(item.type==='driver-swap','This notice is not a driver swap.');
+       requireThat(b.confirmed===true,'Confirm updating the vehicle assignment.');
+       const driver=get('drivers',b.driverId);version(driver,{version:b.driverVersion});requireThat(!driver.archived,'Restore this driver before assigning a vehicle.');
        assignDriver(v.id,b.driverId,b);
       }else{
        requireThat(item.type==='vehicle-check','This notice is not a vehicle check.');
@@ -109,7 +120,7 @@ export async function handleFleet(state,path,method,b){
       }
       item.vehicleId=v.id;
      }
-     item.status=b.action==='dismiss'?'Dismissed':'Reviewed';item.reviewedAt=now();put('slackEvents',item);audit('Slack notice reviewed',null,item.type+': '+item.status);
+     item.status=b.action==='restore'?'Needs review':b.action==='dismiss'?'Dismissed':'Reviewed';item.reviewedAt=now();put('slackEvents',item);audit('Slack notice reviewed',null,item.type+': '+item.status);
     });send(res,item);return;
    }
    const editDriver=path.match(/^\/api\/drivers\/([^/]+)$/);
