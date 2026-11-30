@@ -89,3 +89,6 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 .driver-safety-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:16px}.driver-safety-metrics>button{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:18px;border:1px solid currentColor;text-align:left}.driver-safety-metrics strong{font-size:28px}.driver-safety-metrics .selected{outline:2px solid currentColor;outline-offset:2px}.driver-safety-metrics small{color:inherit}
 .driver-report-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.driver-report-summary>div{background:#102331;padding:14px;border:1px solid #304b60;border-radius:8px}.driver-report-summary strong,.driver-report-summary small{display:block}.driver-report-summary small{margin-top:8px}.issue-comment{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:800px){.driver-safety-metrics,.driver-report-summary{grid-template-columns:1fr 1fr}}@media(max-width:480px){.driver-safety-metrics,.driver-report-summary{grid-template-columns:1fr}}
+
+/* Compact inline CC exception action in driver rows. */
+.warning-text button[data-cc-exception]{font-size:10px;line-height:1.2;padding:3px 6px;min-height:0;border-radius:4px;margin-left:3px;vertical-align:middle;}
