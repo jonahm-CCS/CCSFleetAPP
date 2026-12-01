@@ -1,3 +1,4 @@
+import {parseBancorpInvoice} from './bancorp-pdf.mjs';
 import {Buffer} from 'node:buffer';
 import JSZip from 'npm:jszip@3.10.1';
 import xml from 'npm:xml-js@1.6.11';
@@ -15,7 +16,7 @@ export const sourceTypes={
  services:{title:'Services vehicles & eligible drivers',accept:'.xlsx',label:'Upload Service Truck Log (.xlsx)'},
  samsara:{title:'Samsara vehicle equipment',accept:'.csv',label:'Upload Samsara CSV'},
  fleet:{title:'Fleet Sheet',accept:'.xlsx',label:'Upload Excel (.xlsx)'},
- bancorp:{title:'Bancorp portfolio',accept:'.xlsx',label:'Upload Excel (.xlsx)'},
+ bancorp:{title:'Bancorp portfolio',accept:'.xlsx,.pdf',label:'Upload Excel / PDF'},
  moventum:{title:'Moventum / Union',accept:'.xlsx',label:'Upload Excel (.xlsx)'},
  emc:{title:'EMC vehicle insurance',accept:'.docx,.pdf',label:'Upload PDF / Word'},
  balance:{title:'Accounting assets',accept:'.xlsx',label:'Upload Excel (.xlsx)'},
@@ -46,6 +47,7 @@ function ccRows(rows){const headers=rows[0]?.map(norm)||[];for(const h of ['Name
 export async function parseSource(sourceId,filename,buffer,extractedText){
  if(sourceId==='emc'){try{const cached=JSON.parse(readFileSync(resolve(ROOT,'data/emc-original-cache.json')));if(fileHash(buffer)===cached.hash)return {rows:cached.rows,warnings:['Byte-identical to the originally supplied EMC document. Retained transcription reused; report is dated September 25, 2026. Re-uploading an unchanged file does not make its report date current.']};}catch{}}
  const config=sourceTypes[sourceId];if(!config)bad('Unknown source.');const ext=extname(filename).toLowerCase();if(!config.accept.split(',').includes(ext))bad(`Use ${config.accept} for ${config.title}.`);
+ if(sourceId==='bancorp'&&ext==='.pdf')return parseBancorpInvoice(extractedText);
  if(sourceId==='services'){
   const sheets=await readXLSX(buffer),vehicleSheet=sheets[0],driverSheet=sheets.find(s=>s.name.trim().toLowerCase()==='eligible drivers');
   if(!vehicleSheet||!driverSheet)bad('Use the Service Truck Log workbook with vehicles in Tab 1 and an Eligible Drivers tab.');
