@@ -133,3 +133,12 @@ test('CC exceptions require comments, preserve true membership, retain history a
  await request(s,path,'POST',{version:saved.version,active:false,comment:'Now expected to join CC'});
  saved=(await request(s,'/api/bootstrap')).json.drivers.find(x=>x.id===d.id);assert.equal(saved.ccStatus,'Not in CC');assert.equal(saved.ccExceptionHistory.length,2);assert.equal(saved.ccExceptionHistory[0].comment,'Special case, CC account not needed');
 });
+test('employee fuel fields persist leading zeros, validate dates, preserve omitted values and allow clearing',async()=>{
+ const s=seed(),d=(await request(s,'/api/driver-register','POST',{name:'Fuel Field Test'})).json,path=`/api/drivers/${d.id}`;
+ const fields={name:d.name,employeeId:'',role:'',market:'',email:'',phone:''};
+ let saved=(await request(s,path,'PUT',{...fields,version:d.version,fuelCardPin:'001234',fuelCardIssueDate:'2026-12-01'})).json;
+ assert.equal(saved.fuelCardPin,'001234');assert.equal(saved.fuelCardIssueDate,'2026-12-01');
+ await assert.rejects(()=>request(s,path,'PUT',{...fields,version:saved.version,fuelCardIssueDate:'2026-02-30'}),/valid fuel card issue date/);
+ saved=(await request(s,path,'PUT',{...fields,version:saved.version})).json;assert.equal(saved.fuelCardPin,'001234');
+ saved=(await request(s,path,'PUT',{...fields,version:saved.version,fuelCardPin:'',fuelCardIssueDate:''})).json;assert.equal(saved.fuelCardPin,'');assert.equal(saved.fuelCardIssueDate,'');
+});

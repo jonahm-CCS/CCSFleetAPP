@@ -127,6 +127,8 @@ export async function handleFleet(state,path,method,b){
    if(editDriver&&method==='PUT'){
     const old=get('drivers',editDriver[1]);version(old,b);const fields={};
     for(const k of ['name','employeeId','role','market','email','phone']){requireThat(typeof b[k]==='string'&&b[k].length<=160,'Invalid '+k+'.');fields[k]=b[k].trim().replace(/\s+/g,' ');}
+    if(b.fuelCardPin!==undefined){requireThat(typeof b.fuelCardPin==='string'&&b.fuelCardPin.length<=32,'Fuel card PIN must be text up to 32 characters.');fields.fuelCardPin=b.fuelCardPin.trim();}
+    if(b.fuelCardIssueDate!==undefined){const date=b.fuelCardIssueDate;requireThat(typeof date==='string'&&(!date||/^\d{4}-\d{2}-\d{2}$/.test(date)&&!isNaN(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date),'Enter a valid fuel card issue date.');fields.fuelCardIssueDate=date;}
     requireThat(fields.name.length>=2,'Enter the driver’s full name.');requireThat(!fields.email||/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email),'Enter a valid email.');
     const emp=s=>String(s||'').toUpperCase().replace(/^0+(?=\d)/,'');
     requireThat(!all('drivers').some(d=>d.id!==old.id&&(fields.employeeId&&emp(d.employeeId)===emp(fields.employeeId)||fields.email&&String(d.email||'').toLowerCase()===fields.email.toLowerCase()||driverNameMatches(d,fields.name))),'Another driver has that name, employee number, or email.',409);
