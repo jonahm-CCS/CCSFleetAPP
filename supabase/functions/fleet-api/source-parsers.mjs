@@ -77,7 +77,16 @@ export async function parseSource(sourceId,filename,buffer,extractedText){
    const fields={vin:raw.VIN,unitNumber:raw['Vehicle Number'],plate:raw['Current Plate Number'],plateState:raw['Plate State'],year:raw['Model Year'],make:raw.Make,model:raw.Model,ownership:raw['Vehicle Owner'],registrationExpiry:isoDate(raw['Renewal Date']),odometer:raw['Estimated Odometer'],odometerDate:isoDate(raw['Estimated Odometer Date']),section};rows.push(vehicleRow(fields,fields,`${sheet.name} row ${row}`));}
   const disposed=sheets.find(s=>s.name==='Disposed Of');if(disposed)for(const r of disposed.rows){if(!/^[A-HJ-NPR-Z0-9]{17}$/i.test(r.cells[1]||''))continue;const fields={vin:r.cells[1],plate:r.cells[2],plateState:r.cells[3],make:r.cells[5],model:r.cells[6],year:r.cells[7],ownership:r.cells[10],operationalState:'Disposed'};rows.push(vehicleRow(fields,fields,`Disposed Of row ${r.row}`));}
  }else if(sourceId==='bancorp')for(const sheet of sheets)for(const {raw,row} of mappedRows(sheet,['VIN/Serial Number'])){if(!raw['VIN/Serial Number'])continue;const parts=raw['Asset Description'].split(' ');rows.push(vehicleRow(raw,{vin:raw['VIN/Serial Number'],plate:raw['Plate Number'],plateState:raw['Plate State'],registrationExpiry:isoDate(raw['Plate Expiration Date']),ownership:'Bancorp, Lease',year:parts.shift(),make:parts.shift(),model:parts.join(' ')},`${sheet.name} row ${row}`));}
- else if(sourceId==='moventum')for(const sheet of sheets)for(const {raw,row} of mappedRows(sheet,['VIN','Unit'])){if(!raw.VIN)continue;const {Driver,...safe}=raw;rows.push(vehicleRow(safe,{vin:raw.VIN,plate:raw['Plate #'],plateState:raw.State,registrationExpiry:isoDate(raw['Plate Exp.']),ownership:'Union, Lease',year:raw.Year,make:raw.Make,model:raw.Model},`${sheet.name} row ${row}`));}
+ else if(sourceId==='moventum')for(const sheet of sheets){
+  const billing=mappedRows(sheet,['VIN','Lease Id','Lease Length']);
+  for(const {raw,row} of billing.length?billing:mappedRows(sheet,['VIN','Unit'])){
+   if(!raw.VIN||norm(raw.VIN).toUpperCase()==='VIN')continue;
+   const {Driver,...safe}=raw,isBilling=Object.hasOwn(raw,'Lease Id'),serviceOnly=/service/i.test(raw['Vehicle Status']||'')||/^services$/i.test(raw['Lease Type']||'');
+   const date=value=>isoDate(norm(value).split(/\s+/)[0]);
+   const fields={vin:raw.VIN,plate:raw[isBilling?'Plate Number':'Plate #'],plateState:raw[isBilling?'Plate State':'State'],registrationExpiry:date(raw[isBilling?'Plates Expiration Date':'Plate Exp.']),year:raw.Year,make:raw.Make,model:raw.Model,...(!serviceOnly?{ownership:'Union, Lease'}:{})};
+   rows.push(vehicleRow(safe,fields,`${sheet.name} row ${row}`));
+  }
+ }
  else if(sourceId==='balance')for(const sheet of sheets)for(const r of sheet.rows){const label=norm(r.cells[0]),m=label.match(/VIN#\s*([A-Z0-9]+)/i);if(m)rows.push({kind:'accounting',fields:{vinSuffix:m[1]},raw:{description:label,amount:r.cells[1]},locator:`${sheet.name} row ${r.row}`});}
  else if(sourceId==='drivers'){for(const sheet of sheets)for(const {raw,row} of mappedRows(sheet,['Name']))if(raw.Name)rows.push({kind:'insuredDriver',fields:{name:raw.Name,employeeId:raw['File Number']||'',email:raw.Email||''},raw:{name:raw.Name,state:raw.State||''},locator:`${sheet.name} row ${row}`});}
  if(!rows.length)bad(`No recognized ${config.title} records. Upload the same report layout as the supplied source.`);return {rows,warnings:[]};
