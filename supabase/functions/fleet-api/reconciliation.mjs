@@ -1,7 +1,7 @@
 import {descriptiveFields,currentEvidence} from './review-policy.mjs';
 import {Buffer} from 'node:buffer';
 import {planDriverLinks} from './driver-links.mjs';
-import {driverNameMatches,compareInsurance} from './insurance-drivers.mjs';
+import {driverNameMatches,likelyDriverName,compareInsurance} from './insurance-drivers.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {parseSource,sourceTypes,fileHash} from './source-parsers.mjs';
 import {readFileSync,existsSync} from 'node:fs';
@@ -17,7 +17,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
  for(const [id,c] of Object.entries(sourceTypes))if(!all('sources').some(s=>s.id===id))put('sources',{id,name:c.title,status:'Awaiting upload',rowCount:0,note:id==='cc'?'CC system export is used to check driver identity, role, VIN and plate.':'Source-specific monthly comparison.'});
  const vehicles=()=>all('vehicles').filter(v=>!v.mergedInto);
  const fingerprint=()=>hash({v:all('vehicles').map(v=>[v.id,v.version]),d:all('drivers').map(d=>[d.id,d.version]),ignored:all('ignoredDiscrepancies').map(i=>[i.id,i.active])});
- const findDrivers=f=>all('drivers').filter(d=>f.employeeId&&normalized(d.employeeId)===normalized(f.employeeId)||f.email&&normalized(d.email)===normalized(f.email)||f.name&&driverNameMatches(d,f.name));
+ const findDrivers=f=>all('drivers').filter(d=>!d.mergedInto).filter(d=>f.employeeId&&normalized(d.employeeId)===normalized(f.employeeId)||f.email&&normalized(d.email)===normalized(f.email)||f.name&&driverNameMatches(d,f.name));
  function currentDrivers(){const cc=all('sources').find(s=>s.id==='cc'),services=all('sources').find(s=>s.id==='services');const ids=new Set(all('driverEvidence').filter(e=>e.sourceId==='cc'&&e.uploadId===cc?.lastAcceptedUploadId||e.sourceId==='services'&&e.uploadId===services?.lastAcceptedUploadId).map(e=>e.driverId));return all('drivers').filter(d=>(ids.has(d.id)||d.manualAdded||d.insuranceAdded||d.slackAdded)&&!d.archived);}
 
  function insuranceReport(){const source=all('sources').find(s=>s.id==='drivers');if(!source?.lastAcceptedUploadId&&!source?.pendingUploadId)return null;const u=all('uploads').find(u=>u.id===(source.pendingUploadId||source.lastAcceptedUploadId));if(!u)return all('baseline')[0]?.insuranceComparison||null;const report=compareInsurance(currentDrivers(),u.rows,u.overrides||{});const ids=new Set(report.matchedIds);for(const e of all('driverEvidence').filter(e=>e.sourceId==='drivers'&&e.automatic&&e.active!==false&&e.uploadId===source.pendingUploadId))ids.add(e.driverId);return {...report,matchedIds:[...ids],add:report.add.filter(d=>!ids.has(d.id)),filename:u.filename};}
@@ -59,6 +59,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
     candidates=input.kind==='insuredDriver'?ds.filter(d=>driverNameMatches(d,f.name)):(upload.sourceId==='services'?ds.filter(d=>driverNameMatches(d,f.name)):findDrivers(f));if(o.targetId){const chosen=ds.find(d=>d.id===o.targetId);if(!chosen)fail('Selected driver no longer exists.');candidates=[chosen];}
     if(candidates.length>1){row.status='blocked';row.message='Driver identifiers match more than one existing driver. Select the correct record and recheck.';row.candidates=candidates.map(d=>({id:d.id,label:d.name+' · '+(d.employeeId||'No employee number')}));}
     else if(candidates.length===1){const d=candidates[0];row.targetId=d.id;row.targetVersion=d.version;row.changes=input.kind==='insuredDriver'?[]:differences(d,f,driverKeys);row.status=row.changes.length?'changes':'matched';row.message=input.kind==='insuredDriver'?'Name listed in supplied insurance source; this does not approve driving.':'Existing driver matched; no duplicate will be created.';}
+    else if(!o.targetId&&ds.some(d=>!d.mergedInto&&likelyDriverName(d,f.name))){row.status='blocked';row.message='Likely existing driver: review the suggested match before adding a person.';row.candidates=ds.filter(d=>!d.mergedInto&&likelyDriverName(d,f.name)).map(d=>({id:d.id,label:d.name+' · '+(d.employeeId||'No employee number')}));}
     else{row.status='new';row.message=input.kind==='insuredDriver'?'New insurance-listed person. Added to the Driver Register automatically, with CC membership checked separately.':'New driver candidate. Approval required to add.';}
     const identities=[f.employeeId?'driver-id:'+normalized(f.employeeId):'',f.email?'driver-email:'+normalized(f.email):'',f.name?'driver-name:'+normalized(f.name):''].filter(Boolean);
     if(identities.some(k=>seen.has(k))){row.status='blocked';row.message='Repeated driver name, employee number or email in this upload. Only the first row can be accepted.';}else for(const k of identities)seen.set(k,key);
@@ -119,7 +120,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
   if(upload.sourceId==='drivers'&&!upload.insuranceUndo)upload.insuranceUndo={drivers:legacyUndo(upload)};
   for(const kind of ['evidence','driverEvidence'])for(const e of all(kind).filter(e=>e.uploadId===upload.id&&e.automatic))put(kind,{...e,active:false});
   if(upload.sourceId==='drivers')for(const row of upload.rows.filter(r=>r.kind==='insuredDriver'&&r.status!=='blocked')){
-   const hits=all('drivers').filter(d=>driverNameMatches(d,row.fields.name));
+   const hits=all('drivers').filter(d=>!d.mergedInto&&driverNameMatches(d,row.fields.name));
    if(!row.targetId){
     if(hits.length>1){row.status='blocked';row.message='Multiple possible driver identities. Choose the correct record before adding.';continue;}
     const d=hits[0]||{...newDriver(row.fields),insuranceAdded:true,createdBySource:'Insurance upload'};
