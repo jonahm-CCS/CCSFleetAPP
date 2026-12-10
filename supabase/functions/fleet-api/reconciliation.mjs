@@ -84,8 +84,8 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
     candidates=validVin(f.vin)?byVin:byPlate;
     const conflict=byPlate.length>1||byVin.length>1||validVin(f.vin)&&byPlate.some(v=>v.vin&&v.vin!==f.vin)||byVin.length===1&&f.plate&&byVin[0].plate&&plate(f.plate)!==plate(byVin[0].plate);
     if(o.targetId){candidates=vs.filter(v=>v.id===o.targetId);row.manuallyMatched=true;}
-    if(!f.serial||!f.deviceId){row.status='blocked';row.message='Device ID or serial missing; equipment needs confirmation.';}
-    else if(candidates.length===1&&(!conflict||o.targetId)){row.targetId=candidates[0].id;row.targetVersion=candidates[0].version;row.status='matched';row.match=o.targetId?'Confirmed Samsara equipment':byVin.length?'Exact VIN':'Unique plate';row.message='Samsara device '+f.serial+' listed for this vehicle. Registry values stay unchanged.';}
+    if(!f.deviceId){row.status='blocked';row.message='Device ID missing; equipment needs confirmation.';}
+    else if(candidates.length===1&&(!conflict||o.targetId)){row.targetId=candidates[0].id;row.targetVersion=candidates[0].version;row.status='matched';row.match=o.targetId?'Confirmed Samsara equipment':byVin.length?'Exact VIN':'Unique plate';row.message='Samsara device '+(f.serial||f.deviceId)+' listed for this vehicle. Registry values stay unchanged.';}
     else{row.status=conflict?'blocked':'unmatched';row.message=conflict?'Conflicting VIN / plate. Select the confirmed vehicle and recheck.':'No unique registry vehicle matched. Review the identity; Samsara does not create vehicles.';}
     const identity='samsara-device:'+f.deviceId;if(seen.has(identity)){row.status='blocked';row.targetId='';row.message='Repeated device ID in this upload; review required.';}else seen.set(identity,key);
     row.checks=[{field:'Device serial',existing:'',reported:f.serial},{field:'Plate',existing:row.targetId?candidates[0].plate:'',reported:f.plate}];rows.push(row);continue;

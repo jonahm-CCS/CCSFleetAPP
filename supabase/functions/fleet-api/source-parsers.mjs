@@ -66,6 +66,13 @@ export async function parseSource(sourceId,filename,buffer,extractedText){
  }
  if(sourceId==='samsara'){
   const table=readCSV(buffer.toString('utf8')),headers=(table.shift()||[]).map(x=>x.trim());
+  if(headers.includes('Asset Name')&&headers.includes('Device ID')&&headers.includes('VIN')){
+   for(const key of ['Asset Type','Current Driver'])if(!headers.includes(key))bad('Samsara asset list is missing '+key+'.');
+   const result=[];let skipped=0;
+   table.forEach((r,i)=>{if(r.length!==headers.length)bad('Samsara CSV row '+(i+2)+' has an incorrect number of columns.');const raw=Object.fromEntries(headers.map((h,n)=>[h,norm(r[n])]));if(raw['Asset Type'].toLowerCase()!=='vehicle'){skipped++;return;}const fields={vin:raw.VIN.toUpperCase().replace(/\s/g,''),plate:'',deviceId:raw['Device ID'],serial:'',deviceName:raw['Asset Name'],product:raw['Gateway Model']||''};result.push({kind:'samsara',fields,raw:{...fields,reportedDriver:raw['Current Driver'],equipmentStatus:raw.Status,lastConnected:raw['Last Connected']},locator:'CSV row '+(i+2)});});
+   if(!result.length)bad('No vehicle rows found in this Samsara file.');
+   return {rows:result,warnings:[skipped+' non-vehicle rows ignored. CC remains authoritative for assignments and active drivers. Samsara driver names are reference only; no assignment or active status changes are made.']};
+  }
   for(const key of ['deviceId','assetType','serial','licensePlate','vehicleInfo_vin'])if(!headers.includes(key))bad('Samsara CSV is missing '+key+'. Use the vehicle assets export.');
   const rows=[];let skipped=0;
   table.forEach((r,i)=>{if(r.length!==headers.length)bad('Samsara CSV row '+(i+2)+' has an incorrect number of columns.');const raw=Object.fromEntries(headers.map((h,n)=>[h,norm(r[n])]));if(raw.assetType.toLowerCase()!=='vehicle'){skipped++;return;}const fields={vin:raw.vehicleInfo_vin.toUpperCase().replace(/\s/g,''),plate:raw.licensePlate,deviceId:raw.deviceId,serial:raw.serial,deviceName:raw.deviceName||'',product:raw.productShortName||''};rows.push({kind:'samsara',fields,raw:{...fields},locator:'CSV row '+(i+2)});});
