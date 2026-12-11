@@ -55,7 +55,7 @@ Deno.serve(async req=>{
   }
   for(const batch of (state.records.inspectionReminders||[]).filter((b:any)=>!previousReminderIds.has(b.id))){
    for(const message of batch.messages){
-    const delivery=await notifySlackText(message.id,message.text,Deno.env.get('FLEET_SLACK_BOT_TOKEN'));
+    const delivery=await notifySlackText(message.id,message.text,Deno.env.get('FLEET_SLACK_BOT_TOKEN'),fetch,true);
     await saveInspectionDelivery(db,batch.id,message.id,delivery);
     await new Promise(resolve=>setTimeout(resolve,1100));
    }

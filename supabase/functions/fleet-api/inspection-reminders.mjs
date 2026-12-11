@@ -10,8 +10,13 @@ export function inspectionReminderPreview(vehicles,drivers,inspections){
  }
  const messages=[...groups.values()].sort((a,b)=>a.area.localeCompare(b.area)||a.market.localeCompare(b.market)).map(g=>{
   g.vehicles.sort((a,b)=>String(a.unit).localeCompare(String(b.unit),undefined,{numeric:true}));
-  const lines=g.vehicles.map(v=>`• CCS ${v.unit||'Not recorded'} | Plate: ${v.plate||'Not recorded'} | VIN: ${v.vin||'Not recorded'}\n  Driver: ${v.driver} | Region: ${v.region}${v.reported.length?'\n  Other CC-reported drivers (unconfirmed): '+v.reported.join('; '):''}${v.disposed?'\n  Flag: marked Disposed in the registry; still on the inspection-needed list.':''}`);
-  return {...g,text:[`CCS Fleet — Inspection Reminder`,`Company area: ${g.area}`,`Market: ${g.market}`,`${g.vehicles.length} vehicle(s) need an inspection.`,...lines,'Please arrange the inspections and upload completion documents in Vehicle Register → Inspection Needed.','https://ccs-fleetapp.com/#inventory'].join('\n\n')};
+  const clean=x=>String(x||'Not recorded').replace(/[\r\n|`]/g,' ').replace(/\s+/g,' ').trim();
+  const rows=[['Vehicle','Plate','VIN','Driver','Region'],...g.vehicles.map(v=>['CCS '+v.unit,v.plate,v.vin,v.driver,v.region].map(clean))];
+  const widths=rows[0].map((_,col)=>Math.max(...rows.map(r=>r[col].length)));
+  const line=r=>'| '+r.map((v,i)=>v.padEnd(widths[i])).join(' | ')+' |';
+  const table=[line(rows[0]),'|-'+widths.map(w=>'-'.repeat(w)).join('-|-')+'-|',...rows.slice(1).map(line)].join('\n');
+  const notes=g.vehicles.flatMap(v=>[...(v.disposed?['CCS '+v.unit+': marked Disposed; still listed as needing inspection.']:[]),...(v.reported.length?['CCS '+v.unit+': other CC-reported drivers (unconfirmed): '+v.reported.map(clean).join('; ')]:[])]);
+  return {...g,text:[`CCS Fleet — Inspection Reminder`,`Company area: ${clean(g.area)} | Market: ${clean(g.market)}`,`Vehicles needing inspection: ${g.vehicles.length}`,table,...notes,'Please arrange inspections and upload completion documents in Vehicle Register → Inspection Needed.','https://ccs-fleetapp.com/#inventory'].join('\n\n')};
  });
  return {channel:'fleet-management-ops',vehicleCount:seen.size,messages,fingerprint:createHash('sha256').update(JSON.stringify(messages)).digest('hex')};
 }
