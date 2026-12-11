@@ -1,4 +1,4 @@
-import {inspectionContext,completedWithinDays} from './inspection-view.js';
+import {inspectionContext,completedWithinDays} from './inspection-view.js?v=inspection-reminders-20261211';
 let inspectionStatus='Needed',inspectionSearch='',inspectionDays=30,inspectionReminderDraft=null;
 import {multipleDriverVehicles} from './supabase/functions/fleet-api/driver-links.mjs';
 import {driverNameMatches} from './supabase/functions/fleet-api/insurance-drivers.mjs';
