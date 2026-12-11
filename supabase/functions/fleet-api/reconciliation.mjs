@@ -1,3 +1,4 @@
+import {matchExistingDrivers,usableDriver} from './driver-matching.mjs';
 import {descriptiveFields,currentEvidence} from './review-policy.mjs';
 import {Buffer} from 'node:buffer';
 import {planDriverLinks} from './driver-links.mjs';
@@ -17,8 +18,8 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
  for(const [id,c] of Object.entries(sourceTypes))if(!all('sources').some(s=>s.id===id))put('sources',{id,name:c.title,status:'Awaiting upload',rowCount:0,note:id==='cc'?'CC system export is used to check driver identity, role, VIN and plate.':'Source-specific monthly comparison.'});
  const vehicles=()=>all('vehicles').filter(v=>!v.mergedInto);
  const fingerprint=()=>hash({v:all('vehicles').map(v=>[v.id,v.version]),d:all('drivers').map(d=>[d.id,d.version]),ignored:all('ignoredDiscrepancies').map(i=>[i.id,i.active])});
- const findDrivers=f=>all('drivers').filter(d=>!d.mergedInto).filter(d=>f.employeeId&&normalized(d.employeeId)===normalized(f.employeeId)||f.email&&normalized(d.email)===normalized(f.email)||f.name&&driverNameMatches(d,f.name));
- function currentDrivers(){const cc=all('sources').find(s=>s.id==='cc'),services=all('sources').find(s=>s.id==='services');const ids=new Set(all('driverEvidence').filter(e=>e.sourceId==='cc'&&e.uploadId===cc?.lastAcceptedUploadId||e.sourceId==='services'&&e.uploadId===services?.lastAcceptedUploadId).map(e=>e.driverId));return all('drivers').filter(d=>(ids.has(d.id)||d.manualAdded||d.insuranceAdded||d.slackAdded)&&!d.archived);}
+ const findDrivers=f=>matchExistingDrivers(all('drivers'),f);
+ function currentDrivers(){const cc=all('sources').find(s=>s.id==='cc'),services=all('sources').find(s=>s.id==='services');const ids=new Set(all('driverEvidence').filter(e=>e.sourceId==='cc'&&e.uploadId===cc?.lastAcceptedUploadId||e.sourceId==='services'&&e.uploadId===services?.lastAcceptedUploadId).map(e=>e.driverId));return all('drivers').filter(d=>(ids.has(d.id)||d.manualAdded||d.insuranceAdded||d.slackAdded)&&!d.archived&&usableDriver(d));}
 
  function insuranceReport(){const source=all('sources').find(s=>s.id==='drivers');if(!source?.lastAcceptedUploadId&&!source?.pendingUploadId)return null;const u=all('uploads').find(u=>u.id===(source.pendingUploadId||source.lastAcceptedUploadId));if(!u)return all('baseline')[0]?.insuranceComparison||null;const report=compareInsurance(currentDrivers(),u.rows,u.overrides||{});const ids=new Set(report.matchedIds);for(const e of all('driverEvidence').filter(e=>e.sourceId==='drivers'&&e.automatic&&e.active!==false&&e.uploadId===source.pendingUploadId))ids.add(e.driverId);return {...report,matchedIds:[...ids],add:report.add.filter(d=>!ids.has(d.id)),filename:u.filename};}
  const assetSources=['bancorp','moventum','balance'];
@@ -48,7 +49,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
  function differences(existing,fields,keys){return keys.filter(k=>!existing||!descriptiveFields.has(k)).filter(k=>fields[k]!==undefined&&String(fields[k]).trim()!==''&&!sameValue(k,existing?.[k]??'',fields[k])).map(field=>({field,before:existing?.[field]??'',after:String(fields[field]).trim()}));}
  function buildPlan(upload,overrides={}){
   const evidenceSnapshot=all('evidence'),sourceSnapshot=all('sources');
-  const rows=[],warn=[...(upload.warnings||[])],vs=vehicles(),ds=all('drivers'),seen=new Map();
+  const rows=[],warn=[...(upload.warnings||[])],vs=vehicles(),ds=all('drivers').filter(usableDriver),seen=new Map();
   for(let i=0;i<upload.parsed.length;i++){
    const input=upload.parsed[i],key='row-'+i,o=overrides[key]||{};const f={...input.fields};if(input.kind==='vehicle'&&!['bancorp','moventum'].includes(upload.sourceId)){const hit=vs.filter(v=>v.vin===f.vin);if(hit.length===1&&evidenceSnapshot.some(e=>e.vehicleId===hit[0].id&&['bancorp','moventum'].includes(e.sourceId)&&currentEvidence(e,sourceSnapshot))){for(const k of ['registrationExpiry','plate','plateState'])delete f[k];}}
    if(o.vin!==undefined&&input.kind==='vehicle'){f.vin=normalized(o.vin).replace(/\s/g,'');}
@@ -56,11 +57,12 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
    let candidates=[];
    if(input.kind==='driver'||input.kind==='insuredDriver'){
     if(!f.name){row.status='blocked';row.message='Driver name missing.';rows.push(row);continue;}
-    candidates=input.kind==='insuredDriver'?ds.filter(d=>driverNameMatches(d,f.name)):(upload.sourceId==='services'?ds.filter(d=>driverNameMatches(d,f.name)):findDrivers(f));if(o.targetId){const chosen=ds.find(d=>d.id===o.targetId);if(!chosen)fail('Selected driver no longer exists.');candidates=[chosen];}
+    candidates=findDrivers(f);if(o.targetId){const chosen=ds.find(d=>d.id===o.targetId);if(!chosen)fail('Selected driver no longer exists.');candidates=[chosen];}
     if(candidates.length>1){row.status='blocked';row.message='Driver identifiers match more than one existing driver. Select the correct record and recheck.';row.candidates=candidates.map(d=>({id:d.id,label:d.name+' · '+(d.employeeId||'No employee number')}));}
     else if(candidates.length===1){const d=candidates[0];row.targetId=d.id;row.targetVersion=d.version;row.changes=input.kind==='insuredDriver'?[]:differences(d,f,driverKeys);row.status=row.changes.length?'changes':'matched';row.message=input.kind==='insuredDriver'?'Name listed in supplied insurance source; this does not approve driving.':'Existing driver matched; no duplicate will be created.';}
     else if(!o.targetId&&ds.some(d=>!d.mergedInto&&likelyDriverName(d,f.name))){row.status='blocked';row.message='Likely existing driver: review the suggested match before adding a person.';row.candidates=ds.filter(d=>!d.mergedInto&&likelyDriverName(d,f.name)).map(d=>({id:d.id,label:d.name+' · '+(d.employeeId||'No employee number')}));}
     else{row.status='new';row.message=input.kind==='insuredDriver'?'New insurance-listed person. Added to the Driver Register automatically, with CC membership checked separately.':'New driver candidate. Approval required to add.';}
+    if(row.targetId&&!o.targetId){const d=ds.find(d=>d.id===row.targetId);if(f.employeeId&&d.employeeId&&normalized(f.employeeId)!==normalized(d.employeeId)){row.status='blocked';row.message='Existing name or email has a different employee ID. Confirm the identity before updating; no new driver will be added.';row.candidates=[{id:d.id,label:d.name+' · '+d.employeeId}];}else if(d.archived)row.message='Existing archived employee matched. No duplicate will be added; this employee stays archived.';}
     const identities=[f.employeeId?'driver-id:'+normalized(f.employeeId):'',f.email?'driver-email:'+normalized(f.email):'',f.name?'driver-name:'+normalized(f.name):''].filter(Boolean);
     if(identities.some(k=>seen.has(k))){row.status='blocked';row.message='Repeated driver name, employee number or email in this upload. Only the first row can be accepted.';}else for(const k of identities)seen.set(k,key);
     rows.push(row);
@@ -71,7 +73,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
      if(ao.targetId){matches=vs.filter(v=>v.id===ao.targetId);a.manuallyMatched=true;}
      if(matches.length===1){const v=matches[0];a.targetId=v.id;a.targetVersion=v.version;a.changes=normalized(v.driver)!==normalized(f.name)?[{field:'driver',before:v.driver||'',after:f.name}]:[];if(!a.changes.length&&(!v.driverId||row.targetId&&v.driverId!==row.targetId))a.changes=[{field:'Driver Register link',before:v.driverId?'Different registered driver':'Not linked',after:f.name+' · '+(f.employeeId||'registered identity')}];a.status=a.changes.length?'changes':'matched';
       const mismatch=(validVin(f.reportedVin)&&v.vin!==f.reportedVin)||(f.reportedPlate&&plate(v.plate)!==plate(f.reportedPlate));a.message=mismatch?'VIN or plate differs from this truck. Review the identifiers below before approving the assignment.':'Vehicle matched. Approval records the driver assignment.';
-      a.checks=[{field:'VIN',existing:v.vin,reported:f.reportedVin},{field:'Plate',existing:v.plate,reported:f.reportedPlate}];
+      a.checks=[{field:'VIN',existing:v.vin,reported:f.reportedVin},{field:'Plate',existing:v.plate,reported:f.reportedPlate}].filter(c=>c.reported&&(c.field==='Plate'?plate(c.existing)!==plate(c.reported):normalized(c.existing)!==normalized(c.reported)));
       if(mismatch&&!ao.targetId){a.status='blocked';a.message='VIN / plate discrepancy. Choose the confirmed truck and recheck before assigning.';a.candidates=matches.map(v=>({id:v.id,label:(v.unitNumber||'No CCS number')+' · '+v.vin+' · '+v.plate}));}
      }else{a.status='blocked';a.message=matches.length?'VIN and plate identify different vehicles. Select the correct truck and recheck.':'No confirmed vehicle match. Select an existing truck after checking the identifiers; CC uploads never create trucks.';a.candidates=matches.map(v=>({id:v.id,label:(v.unitNumber||'No CCS number')+' · '+v.vin+' · '+v.plate}));}
      if(row.status==='blocked'){a.status='blocked';a.message='Driver row is blocked. Resolve that identity first.';}
@@ -109,7 +111,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
    rows.push(row);
   }
   for(const row of rows)if(row.status==='changes'&&all('ignoredDiscrepancies').some(i=>i.id===ignoreKey(upload.sourceId,row)&&i.active!==false)){row.status='ignored';row.message+=' Previously ignored; existing values retained.';}
-  const assignmentGroups=new Map();for(const row of rows.filter(r=>r.kind==='assignment'&&r.targetId&&r.status!=='blocked')){if(!assignmentGroups.has(row.targetId))assignmentGroups.set(row.targetId,[]);assignmentGroups.get(row.targetId).push(row);}for(const group of assignmentGroups.values())if(group.length>1)for(const row of group){row.assignmentConflict=true;row.message+=' Multiple CC drivers report this truck. Approve at most one assignment.';}
+  const assignmentGroups=new Map();for(const row of rows.filter(r=>r.kind==='assignment'&&r.targetId&&r.status!=='blocked')){if(!assignmentGroups.has(row.targetId))assignmentGroups.set(row.targetId,[]);assignmentGroups.get(row.targetId).push(row);}for(const group of assignmentGroups.values())if(group.length>1)for(const row of group){row.assignmentConflict=true;row.message+=' Multiple CC drivers report this truck. Select Apply assignment for the correct driver; the current assignment will be replaced.';}
   const previousSource=get('sources',upload.sourceId);const activeEvidence=evidenceSnapshot.filter(e=>e.sourceId===upload.sourceId&&(!previousSource.lastAcceptedUploadId||e.uploadId===previousSource.lastAcceptedUploadId)),incomingVins=new Set(upload.parsed.map(r=>r.fields.vin).filter(Boolean));
   const missingVehicleIds=[...new Set(activeEvidence.filter(e=>e.match==='Exact VIN'&&!incomingVins.has(e.reportedVin||e.fields?.vin)).map(e=>e.vehicleId))].filter(id=>vs.some(v=>v.id===id));
   const incomingDrivers=new Set(rows.filter(r=>r.kind==='driver'&&r.targetId).map(r=>r.targetId));const missingDriverIds=['cc','services','driverSystem'].includes(upload.sourceId)?currentDrivers().filter(d=>(upload.sourceId==='services'?d.isServiceDriver:!d.isServiceDriver&&all('driverEvidence').some(e=>e.driverId===d.id&&e.sourceId==='cc'&&e.uploadId===get('sources','cc').lastAcceptedUploadId))&&!incomingDrivers.has(d.id)).map(d=>d.id):[];
@@ -212,7 +214,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
     let target=row.targetId?(row.kind==='driver'||row.kind==='insuredDriver'?get('drivers',row.targetId):get('vehicles',row.targetId)):null;
     if(row.kind==='driver'){
      if(!target&&action==='add'){
-      if(findDrivers(row.fields).length)fail('Driver identifiers now match an existing record. Recheck instead of adding a duplicate.',409);
+      if(findDrivers(row.fields).length||all('drivers').some(d=>usableDriver(d)&&likelyDriverName(d,row.fields.name)))fail('Driver identifiers now match an existing record. Recheck instead of adding a duplicate.',409);
       target=newDriver(row.fields);put('drivers',target);counts.driversAdded++;audit('Driver import',null,`${target.name} (${target.employeeId}) created after review.`);
      }else if(target&&action==='apply'){
       const next={...target,...Object.fromEntries(row.changes.map(d=>[d.field,d.after])),version:target.version+1,updatedAt:now()};
@@ -232,6 +234,10 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
       if(d?.isServiceDriver||target.section==='Services'||target.isServiceVehicle)fail('Services uses pooled vehicles, not fixed driver assignments.');
       if(d?.archived)fail('Restore this archived driver before assigning a vehicle.');
       if(!d)fail(`Approve adding or matching ${row.driverName} before applying their vehicle assignment.`);
+      const prior=target;
+      for(const other of vehicles().filter(v=>v.id!==target.id&&(v.driverId===d.id||!v.driverId&&driverNameMatches(d,v.driver)))){const cleared={...other,driver:'',driverId:'',version:other.version+1,updatedAt:now()};put('vehicles',cleared);audit('Reviewed assignment move',cleared,d.name+' moved to '+(target.unitNumber||target.vin)+'.',other);}
+      if(prior.driverId&&prior.driverId!==d.id){const previous=get('drivers',prior.driverId);put('drivers',{...previous,assignmentOverride:true,version:previous.version+1,updatedAt:now()});}
+      const latest=get('drivers',d.id);put('drivers',{...latest,assignmentOverride:true,ignoredAssignment:null,version:latest.version+1,updatedAt:now()});
       target={...target,driver:d.name,driverId:d.id,version:target.version+1,updatedAt:now()};put('vehicles',target);audit('Reviewed assignment',target,`${d.name} assigned after CC VIN / plate review.`);counts.changed++;
      }
      if(target&&d)put('assignmentEvidence',{id:randomUUID(),driverId:d.id,vehicleId:target.id,uploadId:upload.id,sourceId:upload.sourceId,locator:row.locator,fields:row.fields});continue;

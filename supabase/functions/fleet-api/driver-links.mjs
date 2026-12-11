@@ -28,3 +28,13 @@ export function connectDrivers({all,put,tx,audit}){
  const v={...old,driverId:d.id,driver:d.name,version:(old.version||0)+1,updatedAt:new Date().toISOString()};put('vehicles',v);audit('Automatic driver link',v,'Unique matching reported VIN / plate linked the Driver Register and Vehicle Register.',old);linked++;
  }});return linked;
 }
+
+export function multipleDriverVehicles(vehicles,drivers){
+ const groups=[];
+ for(const v of vehicles.filter(v=>!v.mergedInto&&v.operationalState!=='Disposed'&&v.section!=='Services'&&!v.isServiceVehicle)){
+  const matches=drivers.filter(d=>!d.archived&&!d.mergedInto&&!d.voidedByUpload&&!d.isServiceDriver&&(d.reportedVin&&vin(d.reportedVin)===vin(v.vin)||d.reportedPlate&&plate(d.reportedPlate)===plate(v.plate)));
+  const ids=[...new Set(matches.map(d=>d.id))];
+  if(ids.length>1)groups.push({vehicleId:v.id,driverIds:ids});
+ }
+ return groups;
+}
