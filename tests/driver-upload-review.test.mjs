@@ -34,7 +34,7 @@ test('conflicting CC claims allow one reviewed replacement, clear prior vehicle,
  const plain=v.plate.replace(/[^A-Za-z0-9]/g,'');const hyphenated=plain.slice(0,3)+'-'+plain.slice(3);v.driverId='old-driver';v.driver='Previous Driver';old.driverId='new-driver';old.driver='Chosen Driver';
  s.records.drivers.push({id:'old-driver',name:'Previous Driver',employeeId:'09990',manualAdded:true,version:1},{id:'new-driver',name:'Chosen Driver',employeeId:'09991',manualAdded:true,version:1});
  const p=(await preview(s,[`Previous Driver,09990,District Porter,${v.vin},${plain}`,`Chosen Driver,09991,District Porter,${v.vin},${hyphenated}`])).result;
- const a=p.rows.find(r=>r.key==='assignment-1');assert.equal(a.status,'changes',JSON.stringify(p.rows));assert.equal(a.assignmentConflict,true);assert.deepEqual(a.checks,[]);
+ const a=p.rows.find(r=>r.key==='assignment-1');assert.equal(a.status,'matched',JSON.stringify(p.rows));assert.equal(a.automatic,true);assert.equal(s.records.vehicles.find(x=>x.id===v.id).driverId,'old-driver');assert.equal(a.assignmentConflict,true);assert.deepEqual(a.checks,[]);
  await assert.rejects(()=>request(s,'/api/source-upload/commit','POST',{uploadId:p.id,confirmed:true,decisions:{'assignment-0':'apply','assignment-1':'apply'}}),/Two selected assignments/);
  await request(s,'/api/source-upload/commit','POST',{uploadId:p.id,confirmed:true,decisions:{'assignment-1':'apply'}});
  assert.equal(s.records.vehicles.find(x=>x.id===v.id).driverId,'new-driver');assert.equal(s.records.vehicles.find(x=>x.id===old.id).driverId,'');
@@ -61,4 +61,17 @@ test('metric counts distinct vehicles and filters their participating drivers',(
  const c={multipleDriverVehicles,driverArchiveView:false,safetyFilter:'',driverSectionFilter:'',driverArea:'',driverSearch:'',driverCheckFilter:'multiple',driverSortKey:'name',driverSortDirection:'asc',driverListed:()=>true,needsCCReview:()=>false,driverChecks:()=>[],driverHasVehicle:()=>true,data:{vehicles:[{id:'v',plate:'AB123'}],drivers:[{id:'a',name:'One',reportedPlate:'AB-123'},{id:'b',name:'Two',reportedPlate:'AB123'},{id:'c',name:'Other'}]}};
  vm.createContext(c);vm.runInContext(app.split('\n').filter(l=>/^function (filteredDrivers|driverCheckCards)\(/.test(l)).join('\n'),c);
  assert.equal(vm.runInContext('filteredDrivers().length',c),2);const html=vm.runInContext('driverCheckCards()',c);assert.match(html,/data-driver-check-card="multiple" aria-pressed="true"><span>Vehicles reported by multiple drivers<\/span><strong>1<\/strong>/);
+});
+test('approving a new driver automatically fills their uniquely matched blank vehicle',async()=>{
+ const s=seed();await request(s,'/api/bootstrap');const v=s.records.vehicles.find(v=>!v.mergedInto&&v.section!=='Services'&&!v.isServiceVehicle&&v.operationalState!=='Disposed');v.driverId='';v.driver='';
+ const p=(await preview(s,[`New Assignment Person,09981,District Porter,${v.vin},${v.plate}`])).result;
+ const row=p.rows.find(r=>r.kind==='assignment');assert.equal(row.automatic,true);assert.match(row.message,/new driver is approved/);
+ await request(s,'/api/source-upload/commit','POST',{uploadId:p.id,confirmed:true,decisions:{'row-0':'add'}});
+ const d=s.records.drivers.find(d=>d.employeeId==='09981');assert.ok(d);assert.equal(s.records.vehicles.find(x=>x.id===v.id).driverId,d.id);
+});
+test('different VIN and plate vehicle matches remain blocked and cannot auto assign',async()=>{
+ const s=seed();await request(s,'/api/bootstrap');const vs=s.records.vehicles.filter(v=>!v.mergedInto&&v.section!=='Services'&&!v.isServiceVehicle&&v.operationalState!=='Disposed');const [a,b]=vs;
+ s.records.drivers.push({id:'conflict-test',name:'Identifier Conflict',employeeId:'09982',manualAdded:true,version:1});
+ const p=(await preview(s,[`Identifier Conflict,09982,District Porter,${a.vin},${b.plate}`])).result;
+ const row=p.rows.find(r=>r.kind==='assignment');assert.equal(row.status,'blocked');assert.ok(!row.automatic);assert.ok(!s.records.vehicles.some(v=>v.driverId==='conflict-test'));
 });

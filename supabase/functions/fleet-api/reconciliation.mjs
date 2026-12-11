@@ -1,7 +1,7 @@
 import {matchExistingDrivers,usableDriver} from './driver-matching.mjs';
 import {descriptiveFields,currentEvidence} from './review-policy.mjs';
 import {Buffer} from 'node:buffer';
-import {planDriverLinks} from './driver-links.mjs';
+import {multipleDriverVehicles} from './driver-links.mjs';
 import {driverNameMatches,likelyDriverName,compareInsurance} from './insurance-drivers.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {parseSource,sourceTypes,fileHash} from './source-parsers.mjs';
@@ -111,7 +111,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
    rows.push(row);
   }
   for(const row of rows)if(row.status==='changes'&&all('ignoredDiscrepancies').some(i=>i.id===ignoreKey(upload.sourceId,row)&&i.active!==false)){row.status='ignored';row.message+=' Previously ignored; existing values retained.';}
-  const assignmentGroups=new Map();for(const row of rows.filter(r=>r.kind==='assignment'&&r.targetId&&r.status!=='blocked')){if(!assignmentGroups.has(row.targetId))assignmentGroups.set(row.targetId,[]);assignmentGroups.get(row.targetId).push(row);}for(const group of assignmentGroups.values())if(group.length>1)for(const row of group){row.assignmentConflict=true;row.message+=' Multiple CC drivers report this truck. Select Apply assignment for the correct driver; the current assignment will be replaced.';}
+  const assignmentGroups=new Map();for(const row of rows.filter(r=>r.kind==='assignment'&&r.targetId&&['changes','matched'].includes(r.status))){if(!assignmentGroups.has(row.targetId))assignmentGroups.set(row.targetId,[]);assignmentGroups.get(row.targetId).push(row);}for(const group of assignmentGroups.values())if(group.length>1)for(const row of group){row.assignmentConflict=true;row.message+=' Multiple CC drivers report this truck. All reports will be recorded and flagged in the Driver Register metric.';}
   const previousSource=get('sources',upload.sourceId);const activeEvidence=evidenceSnapshot.filter(e=>e.sourceId===upload.sourceId&&(!previousSource.lastAcceptedUploadId||e.uploadId===previousSource.lastAcceptedUploadId)),incomingVins=new Set(upload.parsed.map(r=>r.fields.vin).filter(Boolean));
   const missingVehicleIds=[...new Set(activeEvidence.filter(e=>e.match==='Exact VIN'&&!incomingVins.has(e.reportedVin||e.fields?.vin)).map(e=>e.vehicleId))].filter(id=>vs.some(v=>v.id===id));
   const incomingDrivers=new Set(rows.filter(r=>r.kind==='driver'&&r.targetId).map(r=>r.targetId));const missingDriverIds=['cc','services','driverSystem'].includes(upload.sourceId)?currentDrivers().filter(d=>(upload.sourceId==='services'?d.isServiceDriver:!d.isServiceDriver&&all('driverEvidence').some(e=>e.driverId===d.id&&e.sourceId==='cc'&&e.uploadId===get('sources','cc').lastAcceptedUploadId))&&!incomingDrivers.has(d.id)).map(d=>d.id):[];
@@ -160,14 +160,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
    if(['driver','insuredDriver'].includes(row.kind))put('driverEvidence',{...record,driverId:row.targetId});
    else {put('evidence',{...record,vehicleId:row.targetId,reportedVin:row.fields.vin||'',match:['samsara','accounting'].includes(row.kind)?row.match:'Exact VIN',...(row.kind==='accounting'?{confirmedVin:get('vehicles',row.targetId).vin}:{})});for(const issue of openIssues.filter(i=>i.vehicleId===row.targetId&&i.status==='Open'&&(i.sourceId===upload.sourceId||uploadSources.get(i.uploadId)===upload.sourceId)&&(i.field==='sourcePresence'||i.after!==undefined&&sameValue(i.field,get('vehicles',row.targetId)[i.field],i.after)&&sameValue(i.field,row.fields[i.field],i.after))))put('issues',{...issue,status:'Resolved',resolution:'Exact source match automatically confirmed.',resolvedAt:now()});}
   }
-  const plans=planDriverLinks(vehicles().map(v=>({...v,driver:'',driverId:''})),currentDrivers().map(d=>({...d,assignmentOverride:false})));
-  for(const row of upload.rows.filter(r=>r.kind==='assignment')){
-   const driverRow=upload.rows.find(r=>r.key===row.driverKey),plan=plans.find(p=>p.driverId===driverRow?.targetId);
-   if(!driverRow?.automatic||!plan?.vehicleId||plan.reason||plan.ignored||row.assignmentConflict||row.manuallyMatched||!['changes','matched'].includes(row.status)||row.targetId!==plan.vehicleId)continue;
-   const v=get('vehicles',plan.vehicleId),d=get('drivers',driverRow.targetId);if(d.isServiceDriver||v.section==='Services'||v.isServiceVehicle)continue;
-   if(v.driverId!==d.id||v.driver!==d.name){for(const other of vehicles().filter(x=>x.id!==v.id&&x.driverId===d.id))put('vehicles',{...other,driver:'',driverId:'',version:other.version+1,updatedAt:now()});const next={...v,driverId:d.id,driver:d.name,version:v.version+1,updatedAt:now()};put('vehicles',next);audit('Automatic driver link',next,'Unique CC VIN / plate matched without an identity conflict.',v);}
-   row.status='matched';row.changes=[];row.automatic=true;row.message='Unique driver / vehicle match connected automatically.';
-  }
+  saveCCAssignments(upload);
   if(upload.sourceId==='drivers')for(const d of all('drivers')){
    const before=beforeDrivers.find(x=>x.id===d.id);
    if(JSON.stringify(before)===JSON.stringify(d))continue;
@@ -176,6 +169,28 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
    else {if(!prior.before&&JSON.stringify(before)!==JSON.stringify(prior.after))prior.preserve=true;prior.after=d;}
   }
   upload.fingerprint=fingerprint();put('uploads',upload);
+ }
+ function saveCCAssignments(upload,driverTargets=new Map()){
+  if(upload.sourceId!=='cc')return;
+  const groups=multipleDriverVehicles(vehicles(),currentDrivers());
+  for(const row of upload.rows.filter(r=>r.kind==='assignment'&&r.targetId&&['changes','matched'].includes(r.status))){
+   const driverRow=upload.rows.find(r=>r.key===row.driverKey);
+   if(!driverRow||driverRow.status==='blocked')continue;
+   const d=driverTargets.get(row.driverKey)||(driverRow.targetId?get('drivers',driverRow.targetId):null);
+   const v=get('vehicles',row.targetId);
+   if(d?.archived||d?.isServiceDriver||v.section==='Services'||v.isServiceVehicle||v.operationalState==='Disposed')continue;
+   const multiple=row.assignmentConflict||groups.some(g=>g.vehicleId===v.id);
+   if(!d){if(driverRow.status==='new'){row.automatic=true;row.message='Assignment will be saved automatically when this new driver is approved.';}continue;}
+   if(!driverRow.automatic&&!driverTargets.has(row.driverKey))continue;
+   if(row.manuallyMatched)continue;
+   // Preserve every CC claim, without picking the last row as a primary driver.
+   put('assignmentEvidence',{id:'cc-assignment-'+upload.id+'-'+row.key,driverId:d.id,vehicleId:v.id,uploadId:upload.id,sourceId:'cc',locator:row.locator,fields:row.fields,automatic:true,recordedAt:now()});
+   if(!multiple&&(v.driverId!==d.id||v.driver!==d.name)){
+    for(const other of vehicles().filter(x=>x.id!==v.id&&x.driverId===d.id))put('vehicles',{...other,driver:'',driverId:'',version:other.version+1,updatedAt:now()});
+    const next={...v,driverId:d.id,driver:d.name,version:v.version+1,updatedAt:now()};put('vehicles',next);audit('Automatic driver link',next,'Unique CC vehicle match connected automatically.',v);
+   }
+   row.status='matched';row.changes=[];row.automatic=true;row.message=multiple?'CC assignment recorded. Multiple drivers are shown in the Driver Register metric; current primary assignment retained.':'CC vehicle assignment connected automatically.';
+  }
  }
  async function preview({sourceId,filename,base64,overrides={},uploadId,initial=false,extractedText}){
   let upload;
@@ -267,6 +282,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
      counts.kept++;
     }
    }
+   saveCCAssignments({...upload,rows:upload.rows.filter(r=>r.kind!=='assignment'||!['apply','ignore'].includes(decisions[r.key]))},driverTargets);
    for(const id of (assetSources.includes(upload.sourceId)?[]:upload.missingVehicleIds))put('issues',{id:randomUUID(),vehicleId:id,field:'sourcePresence',message:'Not present in latest source upload',details:`Not found in ${upload.filename}; no vehicle was deleted or disposed automatically.`,status:'Open',uploadId:upload.id});
    put('uploads',{...upload,status:'Accepted',acceptedAt:now(),decisions,counts});const s=get('sources',upload.sourceId);put('sources',{...s,status:'Loaded',lastAcceptedAt:now(),lastAcceptedUploadId:upload.id,lastAcceptedHash:upload.hash,pendingUploadId:'',rowCount:upload.parsed.length,name:s.name,lastFilename:upload.filename,lastUploadedAt:upload.uploadedAt});audit('Source review',null,`${upload.filename} accepted: ${JSON.stringify(counts)}. Existing values changed only for approved rows.`);
    syncAssetCoverage();
