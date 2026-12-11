@@ -1,6 +1,7 @@
-const key=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-export function inspectionContext(v,drivers){
- const current=drivers.filter(d=>!d.archived&&!d.mergedInto),assigned=current.find(d=>d.id===v.driverId)||(!v.driverId&&v.driver?current.find(d=>d.name.trim().toLowerCase()===v.driver.trim().toLowerCase()):null);
- const reported=current.filter(d=>!d.isServiceDriver&&(d.reportedVin&&key(d.reportedVin)===key(v.vin)||d.reportedPlate&&key(d.reportedPlate)===key(v.plate)));
- return {driver:v.section==='Services'||v.isServiceVehicle?'Services pool':assigned?.name||v.driver||'Not assigned',reported:reported.filter(d=>d.id!==assigned?.id).map(d=>d.name),region:v.region||'Not recorded',market:v.location||assigned?.market||'Not recorded',marketSource:v.location?'Vehicle location':assigned?.market?'Assigned driver market':''};
+export {inspectionContext} from './supabase/functions/fleet-api/inspection-context.mjs';
+export function completedWithinDays(inspection,days,at=new Date()){
+ if(inspection.status!=='Completed')return false;if(!days)return true;
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(at),get=k=>parts.find(p=>p.type===k).value;
+ const today=Date.parse(`${get('year')}-${get('month')}-${get('day')}T00:00:00Z`),date=Date.parse(String(inspection.completedDate||'')+'T00:00:00Z');
+ const age=(today-date)/86400000;return Number.isFinite(age)&&age>=0&&age<Number(days);
 }

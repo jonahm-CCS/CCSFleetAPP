@@ -1,4 +1,5 @@
-import {notifyDriverIssue,saveDelivery} from './slack-notifications.mjs';
+import {saveInspectionDelivery} from './inspection-reminders.mjs';
+import {notifyDriverIssue,notifySlackText,saveDelivery} from './slack-notifications.mjs';
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {Buffer} from 'node:buffer';
 import {handleFleet} from './engine.mjs';
@@ -33,6 +34,7 @@ Deno.serve(async req=>{
    const {data:file,error:err}=await db.storage.from('fleet-files').download(record.storagePath);if(err)throw err;
    return new Response(file,{headers:{...cors,'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename="${record.filename}"`}});
   }
+  const previousReminderIds=new Set((state.records.inspectionReminders||[]).map((b:any)=>b.id));
   const previousNotifications=new Map((state.records.driverIssues||[]).map((i:any)=>[i.id,i.notification?.status]));
   const result=await handleFleet(state,path,req.method,body);
   const notifications=(state.records.driverIssues||[]).filter((i:any)=>i.notification?.status==='Sending'&&previousNotifications.get(i.id)!=='Sending');
@@ -50,6 +52,13 @@ Deno.serve(async req=>{
   for(const issue of notifications){
    const delivery=await notifyDriverIssue(issue,Deno.env.get('FLEET_SLACK_BOT_TOKEN'));
    await saveDelivery(db,issue.id,delivery);
+  }
+  for(const batch of (state.records.inspectionReminders||[]).filter((b:any)=>!previousReminderIds.has(b.id))){
+   for(const message of batch.messages){
+    const delivery=await notifySlackText(message.id,message.text,Deno.env.get('FLEET_SLACK_BOT_TOKEN'));
+    await saveInspectionDelivery(db,batch.id,message.id,delivery);
+    await new Promise(resolve=>setTimeout(resolve,1100));
+   }
   }
   return new Response(result.body,{status:result.status,headers:{...result.headers,...cors}});
  }catch(e){console.error(e);return json({error:e.status?e.message:'Shared storage request failed. Retry shortly; if it continues, contact the fleet administrator.'},e.status||500);}

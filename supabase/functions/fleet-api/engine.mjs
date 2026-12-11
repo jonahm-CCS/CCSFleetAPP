@@ -1,3 +1,4 @@
+import {inspectionReminderPreview,queueInspectionReminder} from './inspection-reminders.mjs';
 import {importInspections} from './inspections.mjs';
 import {buildDriverReport} from './driver-report.mjs';
 import {applyReviewPolicy} from './review-policy.mjs';
@@ -294,6 +295,9 @@ export async function handleFleet(state,path,method,b){
     tx(()=>{put('sources',{id:sid,name:b.sourceName,note:'Manually recorded evidence',status:'Loaded'});put('evidence',e);audit('Evidence',v,b.sourceName+': '+b.note);});send(res,e);return;
    }
    if(path.startsWith('/api/import/'))fail('Use the source-specific upload preview and discrepancy approval workflow.',410);
+   if(path==='/api/inspection-reminders/preview'&&method==='GET'){send(res,inspectionReminderPreview(active(),reconciliation.currentDrivers(),all('inspections')));return;}
+   if(path==='/api/inspection-reminders/send'&&method==='POST'){let batch;tx(()=>{batch=queueInspectionReminder({all,put,audit,vehicles:active(),drivers:reconciliation.currentDrivers(),body:b});});send(res,batch);return;}
+   const reminderMatch=path.match(/^\/api\/inspection-reminders\/([a-f0-9-]+)$/i);if(reminderMatch&&method==='GET'){send(res,get('inspectionReminders',reminderMatch[1]));return;}
    if(path==='/api/inspections/import'&&method==='POST'){let result;tx(()=>{result=importInspections({all,put,audit,rows:b.rows,filename:b.filename});});send(res,result);return;}
    if(['/api/documents','/api/state-insurance-cards'].includes(path)&&method==='POST'){
     const shared=path==='/api/state-insurance-cards',plateState=String(b.plateState||'').trim().toUpperCase();
