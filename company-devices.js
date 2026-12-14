@@ -12,13 +12,22 @@ const filters={
  'No assigned user':d=>!norm(d.fields['Assigned User'])
 };
 export async function unlock(key,request){
- if(!/^[a-f0-9]{64}$/i.test(key))throw Error('Paste the full device access key.');
- const bytes=Uint8Array.from(key.match(/../g),x=>parseInt(x,16));
- const proof=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
- const aes=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
+ const encoder=new TextEncoder();
+ const password=await crypto.subtle.importKey('raw',encoder.encode(key),'PBKDF2',false,['deriveBits']);
+ const material=new Uint8Array(await crypto.subtle.deriveBits({
+  name:'PBKDF2',hash:'SHA-256',salt:encoder.encode('2e76a191650e78cf4ce083a26225e026'),iterations:600000
+ },password,512));
+ // Only send the authentication half. The wrapping half stays in this browser.
+ const proof=Array.from(material.slice(32),x=>x.toString(16).padStart(2,'0')).join('');
  const rows=await request({proof});
+ const first=rows.find(row=>row.id===1);
+ const [envelope,payload]=first.encrypted.split('.');
+ const wrapped=Uint8Array.from(atob(envelope),c=>c.charCodeAt(0));
+ const wrapping=await crypto.subtle.importKey('raw',material.slice(0,32),'AES-GCM',false,['decrypt']);
+ const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:wrapped.slice(0,12)},wrapping,wrapped.slice(12));
+ const aes=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
  const records=await Promise.all(rows.map(async ({encrypted,...row})=>{
-  const raw=Uint8Array.from(atob(encrypted),c=>c.charCodeAt(0));
+  const raw=Uint8Array.from(atob(row.id===1?payload:encrypted),c=>c.charCodeAt(0));
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(0,12),additionalData:new TextEncoder().encode(String(row.id))},aes,raw.slice(12));
   return {...row,fields:JSON.parse(new TextDecoder().decode(plain))};
  }));
@@ -28,7 +37,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
  let session,query='',filter='All devices',timer,generation=0;
  async function request(body){
   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!r.ok)throw Error(r.status===403?'Check your device access key.':r.status===409?'Status changed elsewhere. Lock and reopen to refresh.':'Device request failed. Please retry.');
+  if(!r.ok)throw Error(r.status===403?'Check your company password.':r.status===409?'Status changed elsewhere. Lock and reopen to refresh.':'Device request failed. Please retry.');
   return r.json();
  }
  function lock(){
@@ -52,7 +61,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
  }
  function page(){
   if(!session)return `<section class="card"><div class="card-head"><div><h2>Unlock company devices</h2><p>Contains private account details. Locks after 15 minutes of inactivity or when you leave this tab.</p></div></div>
-  <form id="unlock-devices" class="stack" style="padding:22px;max-width:520px"><label>Device access key<input type="password" autocomplete="off" required></label><button class="primary">Unlock devices</button></form></section>`;
+  <form id="unlock-devices" class="stack" style="padding:22px;max-width:520px"><label>Company password<input type="password" autocomplete="off" required></label><button class="primary">Unlock devices</button></form></section>`;
   return `<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">${Object.entries(filters).map(([name,test])=>`<button class="stat" data-device-filter="${name}" aria-pressed="${filter===name}" style="color:${colors[name]||'#77d6ff'};border-color:currentColor;${filter===name?'outline:2px solid currentColor;outline-offset:2px':''}"><span class="stat-label" style="color:inherit">${name}</span><strong style="color:inherit">${session.records.filter(test).length}</strong></button>`).join('')}</div>
   <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button id="device-lock">Lock</button></div><div id="device-list">${list()}</div></section>`;
  }
@@ -94,7 +103,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   const input=e.target.querySelector('input'),button=e.target.querySelector('button'),id=++generation;
   button.disabled=true;
   try{
-   const next=await unlock(input.value.trim(),request);
+   const next=await unlock(input.value,request);
    if(id===generation){session=next;resetTimer();render()}
   }catch(err){toast(err.message)}finally{button.disabled=false;input.value=''}
  });
