@@ -5,6 +5,12 @@ export function buildAssetValues(vehicles,evidence,sources){
  const source=sources.find(s=>s.id==='balance');const values=new Map();
  for(const v of vehicles){const rows=evidence.filter(e=>e.vehicleId===v.id&&e.sourceId==='balance'&&e.active!==false&&(!source?.lastAcceptedUploadId||e.uploadId===source.lastAcceptedUploadId)&&['Exact VIN','Confirmed accounting match'].includes(e.match));const amounts=[...new Set(rows.map(e=>money(e.raw?.amount??e.fields?.amount)).filter(Boolean))];if(amounts.length===1)values.set(v.id,{amount:amounts[0],estimated:false,basis:'Recorded accounting cost'});}
  const known=vehicles.filter(v=>values.has(v.id)),fleetBase=median(known.map(v=>values.get(v.id).amount));
+ // Market estimates never feed the accounting-cost medians.
+ for(const r of source?.kbbSupplement?.rows||[]){
+  const v=vehicles.find(x=>x.id===r.id&&x.vin===r.vin);
+  if(v&&!values.has(v.id)&&!r.review&&money(r.amount))
+   values.set(v.id,{amount:money(r.amount),estimated:true,kbb:true,basis:'Kelley Blue Book · supplied estimate'});
+ }
  for(const v of vehicles)if(!values.has(v.id)){let peers=known.filter(x=>family(x)===family(v)&&String(x.year)===String(v.year));let basis='Same year / model recorded-cost median';if(!peers.length){peers=known.filter(x=>family(x)===family(v));basis='Same model recorded-cost median';}if(!peers.length){basis='Fleet recorded-cost median — no comparable model';}values.set(v.id,{amount:peers.length?median(peers.map(x=>values.get(x.id).amount)):fleetBase,estimated:true,basis});}
  return values;
 }
