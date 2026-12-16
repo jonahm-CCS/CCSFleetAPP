@@ -114,12 +114,16 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
     const id=d?.id??Math.max(...current.records.map(x=>x.id))+1;
     const encrypted=await current.encrypt(id,fields);
     if(current!==session||!form.isConnected)return;
-    const result=await request({proof:current.proof,id,status,version:d?.version??0,encrypted});
+    const notice=deviceNotice(d,fields);
+    const {delivery,...result}=await request({proof:current.proof,id,status,version:d?.version??0,encrypted,notice});
     if(current!==session)return;
     if(d)Object.assign(d,result,{fields});
     else{current.records.unshift({...result,fields});query='';filter='All devices'}
     if(form.isConnected)small.close();
-    render();toast(d?'Device updated':'Device added');
+    render();
+    const saved=d?'Device updated':'Device added';
+    if(notice&&delivery!=='sent')showSmall(saved,'<p>The device was saved. Slack delivery could not be confirmed. Check #technology-requests before following up.</p>');
+    else toast(saved+(delivery==='sent'?' · Sent to #technology-requests':''));
    }catch(err){error.textContent=err.message}finally{form.inert=false}
   };
  }
@@ -180,4 +184,11 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   if(e.target.id==='device-lock'){lock();render()}
  });
  return {page,lock};
+}
+
+export function deviceNotice(device,fields){
+ const previous=device?.fields['Assigned User']||'',user=fields['Assigned User']||'';
+ if(device&&(!norm(user)||norm(previous)===norm(user)))return undefined;
+ return {previous,user,type:fields['What Type of Tech?'],code:fields['Device ID #'],
+  phone:fields['Phone Number'],division:fields.Division,location:fields['City and State'],date:fields['Date Assigned']};
 }
