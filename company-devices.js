@@ -25,19 +25,26 @@ export async function unlock(key,request){
  const wrapped=Uint8Array.from(atob(envelope),c=>c.charCodeAt(0));
  const wrapping=await crypto.subtle.importKey('raw',material.slice(0,32),'AES-GCM',false,['decrypt']);
  const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:wrapped.slice(0,12)},wrapping,wrapped.slice(12));
- const aes=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
+ const aes=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt','encrypt']);
  const records=await Promise.all(rows.map(async ({encrypted,...row})=>{
   const raw=Uint8Array.from(atob(row.id===1?payload:encrypted),c=>c.charCodeAt(0));
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(0,12),additionalData:new TextEncoder().encode(String(row.id))},aes,raw.slice(12));
   return {...row,fields:JSON.parse(new TextDecoder().decode(plain))};
  }));
- return {proof,records};
+ async function encrypt(id,fields){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const raw=encoder.encode(JSON.stringify(fields));
+  if(raw.length>48000)throw Error('Device details are too long. Shorten the fields and retry.');
+  const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(String(id))},aes,raw);
+  return btoa(String.fromCharCode(...iv,...new Uint8Array(ciphertext)));
+ }
+ return {proof,records,encrypt};
 }
 export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers,endpoint}){
  let session,query='',filter='All devices',timer,generation=0;
  async function request(body){
   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!r.ok)throw Error(r.status===403?'Check your company password.':r.status===409?'Status changed elsewhere. Lock and reopen to refresh.':'Device request failed. Please retry.');
+  if(!r.ok)throw Error(r.status===403?'Check your company password.':r.status===409?'Device records changed elsewhere. Lock and reopen to refresh.':'Device request failed. Please retry.');
   return r.json();
  }
  function lock(){
@@ -63,20 +70,72 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   if(!session)return `<section class="card"><div class="card-head"><div><h2>Unlock company devices</h2><p>Contains private account details. Locks after 15 minutes of inactivity or when you leave this tab.</p></div></div>
   <form id="unlock-devices" class="stack" style="padding:22px;max-width:520px"><label>Company password<input type="password" autocomplete="off" required></label><button class="primary">Unlock devices</button></form></section>`;
   return `<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">${Object.entries(filters).map(([name,test])=>`<button class="stat" data-device-filter="${name}" aria-pressed="${filter===name}" style="color:${colors[name]||'#77d6ff'};border-color:currentColor;${filter===name?'outline:2px solid currentColor;outline-offset:2px':''}"><span class="stat-label" style="color:inherit">${name}</span><strong style="color:inherit">${session.records.filter(test).length}</strong></button>`).join('')}</div>
-  <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button id="device-lock">Lock</button></div><div id="device-list">${list()}</div></section>`;
+  <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button class="primary" id="device-add">+ Add device</button><button id="device-lock">Lock</button></div><div id="device-list">${list()}</div></section>`;
+ }
+ function editor(d){
+  const current=session;
+  const original=d?.fields||{};
+  const keys=Object.keys(current.records[0].fields).filter(k=>k!=='Task');
+  const choices=(values,value)=>values.map(x=>`<option ${x===value?'selected':''}>${x}</option>`).join('');
+  const labels={'What Type of Tech?':'Device type','Images':'Images (links or references)','ELECTRONIC ISSUED':'Electronic issued','Date Assigned':'Date assigned','ICloud Email':'iCloud email'};
+  const inputs=keys.map(k=>{
+   const value=original[k]||'';
+   const control=k==='What Type of Tech?'?`<select name="type" ${d?'':'required'}><option value="">Select type</option>${choices(['Phone','Computer','Other','Unknown'],value)}</select>`:
+    `<input name="${esc(k)}" type="${secret(k)?'password':'text'}" autocomplete="${secret(k)?'new-password':'off'}" ${k==='Assigned User'?'list="device-drivers"':''} value="${esc(value)}">`;
+   return `<label>${esc(labels[k]||k)}${control}</label>`;
+  }).join('');
+  showSmall(d?'Edit device':'Add device',`<form id="device-detail" autocomplete="off" class="stack">
+   <label>Status<select name="status">${choices(statuses,d?.status||'Unknown')}</select></label>
+   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:16px">${inputs}</div>
+   <datalist id="device-drivers">${drivers().map(x=>`<option value="${esc(x.name)}"></option>`).join('')}</datalist>
+   <div role="alert" style="color:#ff9096"></div>
+   <div style="display:flex;gap:10px"><button type="button" data-cancel-device>Cancel</button><button type="submit" class="primary" style="flex:1">${d?'Save changes':'Add device'}</button></div></form>`);
+  const form=small.querySelector('#device-detail');
+  form.oninput=resetTimer;
+  form.querySelector('[data-cancel-device]').onclick=()=>d?details(d):small.close();
+  form.onsubmit=async event=>{
+   event.preventDefault();event.stopPropagation();
+   if(current!==session||form.inert)return;
+   resetTimer();
+   const values=new FormData(form),status=values.get('status');
+   const fields={Task:original.Task??({Active:':white_check_mark:',Inactive:':no_entry_sign:'}[status]||'')};
+   for(const k of keys)fields[k]=values.get(k==='What Type of Tech?'?'type':k);
+   const error=form.querySelector('[role=alert]');
+   const identifiers=['Device ID #','Serial Number','IMEI','Phone Number'];
+   if(!identifiers.some(k=>norm(fields[k]))){error.textContent='Enter a device ID, serial number, IMEI or phone number.';return}
+   for(const k of identifiers.slice(0,3)){
+    const key=norm(fields[k]);
+    if(key&&key!==norm(original[k])&&current.records.some(x=>x!==d&&norm(x.fields[k])===key)){
+     error.textContent='Another device already has this '+k+'. Check the existing device before saving.';return;
+    }
+   }
+   form.inert=true;
+   try{
+    const id=d?.id??Math.max(...current.records.map(x=>x.id))+1;
+    const encrypted=await current.encrypt(id,fields);
+    if(current!==session||!form.isConnected)return;
+    const result=await request({proof:current.proof,id,status,version:d?.version??0,encrypted});
+    if(current!==session)return;
+    if(d)Object.assign(d,result,{fields});
+    else{current.records.unshift({...result,fields});query='';filter='All devices'}
+    if(form.isConnected)small.close();
+    render();toast(d?'Device updated':'Device added');
+   }catch(err){error.textContent=err.message}finally{form.inert=false}
+  };
  }
  function details(d){
   const user=norm(d.fields['Assigned User']);
   const matches=drivers().filter(x=>user&&norm(x.name)===user&&!x.mergedInto);
   showSmall('Device details',`<div id="device-detail" class="stack"><div><h3>${esc(d.fields['Assigned User']||'No assigned user')}</h3>
   ${matches.length===1?`<button class="link" data-edit-driver="${esc(matches[0].id)}">Open driver record →</button>`:''}</div>
-  <div>Current status · <b style="color:${colors[d.status]}">${d.status}</b></div>
+  <button class="primary" data-edit-device>Edit device</button><div>Current status · <b style="color:${colors[d.status]}">${d.status}</b></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">${statuses.map(s=>`<button data-status-device="${s}" style="border-color:${colors[s]};color:${colors[s]}" ${s===d.status?'disabled':''}>${s}</button>`).join('')}</div>
-  <h3>Original record</h3><dl style="display:grid;grid-template-columns:38% 1fr;gap:14px;overflow-wrap:anywhere">${Object.entries(d.fields).map(([k,v])=>`<dt class="muted">${esc(k)}</dt><dd style="margin:0">${v&&secret(k)?`<button data-reveal-device="${esc(k)}">Reveal</button><span></span>`:esc(v||'—')}</dd>`).join('')}</dl></div>`);
+  <h3>Device information</h3><dl style="display:grid;grid-template-columns:38% 1fr;gap:14px;overflow-wrap:anywhere">${Object.entries(d.fields).map(([k,v])=>`<dt class="muted">${k==="Task"?"Initial task":esc(k)}</dt><dd style="margin:0">${v&&secret(k)?`<button data-reveal-device="${esc(k)}">Reveal</button><span></span>`:esc(v||'—')}</dd>`).join('')}</dl></div>`);
   const panel=small.querySelector('#device-detail');
   panel.onclick=async e=>{
    resetTimer();
    const b=e.target.closest('button');if(!b)return;
+   if(b.hasAttribute("data-edit-device"))return editor(d);
    const k=b.dataset.revealDevice,status=b.dataset.statusDevice;
    if(k){
     const hide=b.textContent==='Hide';
@@ -117,6 +176,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   const row=e.target.closest('[data-device]'),card=e.target.closest('[data-device-filter]');
   if(row)details(session.records.find(d=>d.id===Number(row.dataset.device)));
   if(card){filter=card.dataset.deviceFilter;render()}
+  if(e.target.id==='device-add')editor();
   if(e.target.id==='device-lock'){lock();render()}
  });
  return {page,lock};
