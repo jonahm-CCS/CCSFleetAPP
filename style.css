@@ -250,3 +250,11 @@ body .card .driver-caution small{color:white}
 body .driver-caution.safety-green{border-color:#56da93}
 body .driver-caution.safety-yellow{border-color:#ffd16b}
 body .driver-caution.safety-red{border-color:#ff8c95}
+
+/* Align driver controls with the metric grid above. */
+.card > .actions:has(> button[data-driver-view]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-inline: 16px;
+}
