@@ -149,7 +149,7 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 .vehicle-gap-main>span:first-child{min-height:30px;display:flex;align-items:center}
 .vehicle-gap-main .insurance-priority{margin:0}
 .vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main){font-weight:700}
-button:not(.link,.section-cell,.sort-button,.vehicle-gap-main,.driver-metric-main,.overview-metric,.overview-bar,.stat,.histogram-row,.missing-count,[data-gap-area][aria-pressed="false"]),
+button:not(.card,.link,.section-cell,.sort-button,.vehicle-gap-main,.driver-metric-main,.overview-metric,.overview-bar,.stat,.histogram-row,.missing-count,[data-gap-area][aria-pressed="false"]),
 :is(.badge:not(.crash-repair-badge),.insurance-priority,.source-dot,.notice,.driver-histogram-bar,.search-picker-option),
 input,textarea,select,aside nav button,.workspace strong,header .eyebrow{
  color:#fff!important;font-weight:700
@@ -238,4 +238,15 @@ body button:is(.warning-action,.danger,[data-record-crash],[data-cancel-crash],[
 @media(prefers-reduced-motion:reduce){.fleet-trails{display:none}}
 /* Share one coordinate system across the stars, trails and mesh. */
 .main::before{background-size:100% 100%;background-position:center}
-.fleet-trails{left:0;width:100%;height:100%;filter:drop-shadow(0 0 3px #00bfff)}
+.fleet-trails{left:0;width:100%;height:100%;filter:none}
+/* Light driver metrics use dark ink; dark warning controls keep white text. */
+body .driver-safety-metrics button.card{color:#102d45!important}
+body .driver-safety-metrics button.safety-green{color:#075326!important}
+body .driver-safety-metrics button.safety-yellow{color:#805300!important}
+body .driver-safety-metrics button.safety-red{color:#870e1c!important}
+body .driver-safety-metrics button.safety-blue{color:#004968!important}
+body .driver-safety-metrics button.card small{color:#26394c}
+body .card .driver-caution small{color:white}
+body .driver-caution.safety-green{border-color:#56da93}
+body .driver-caution.safety-yellow{border-color:#ffd16b}
+body .driver-caution.safety-red{border-color:#ff8c95}
