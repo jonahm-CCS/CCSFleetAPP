@@ -33,7 +33,7 @@ function layout(){
    const p=line(color,size,opacity);
    p.setAttribute('stroke-dasharray',tail+' '+(length+400));
    p.animate([{strokeDashoffset:String(tail+10)},{strokeDashoffset:String(tail-length-145)}],
-    {duration:duration*1000,delay:delay*1000,iterations:Infinity,easing:'linear'});
+    {duration:duration*1000/0.85,delay:delay*1000/0.85,iterations:Infinity,easing:'linear'});
   }
  }
 }
