@@ -1,12 +1,15 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {inspectionContext} from './inspection-context.mjs';
+export function eligibleForInspection(v){
+ return !!v&&!v.mergedInto&&![v.operationalState,v.condition].some(x=>/^(disposed|totalled|totaled|total loss)$/i.test(String(x||'').trim()));
+}
 export function inspectionReminderPreview(vehicles,drivers,inspections){
  const groups=new Map(),seen=new Set();
  for(const i of inspections.filter(i=>i.status==='Needed')){
-  const v=vehicles.find(v=>v.id===i.vehicleId&&!v.mergedInto);if(!v||seen.has(v.id))continue;seen.add(v.id);
+  const v=vehicles.find(v=>v.id===i.vehicleId&&!v.mergedInto);if(!eligibleForInspection(v)||seen.has(v.id))continue;seen.add(v.id);
   const c=inspectionContext(v,drivers),area=String(v.section||'Company area not recorded').trim(),market=String(c.market).trim(),key=(area+'|'+market).toLowerCase().replace(/\s+/g,' ');
   if(!groups.has(key))groups.set(key,{area,market,vehicles:[]});
-  groups.get(key).vehicles.push({id:v.id,unit:v.unitNumber,vin:v.vin,plate:v.plate,driver:c.driver,region:c.region,reported:c.reported,disposed:v.operationalState==='Disposed'});
+  groups.get(key).vehicles.push({id:v.id,unit:v.unitNumber,vin:v.vin,plate:v.plate,driver:c.driver,region:c.region,reported:c.reported});
  }
  const messages=[...groups.values()].sort((a,b)=>a.area.localeCompare(b.area)||a.market.localeCompare(b.market)).map(g=>{
   g.vehicles.sort((a,b)=>String(a.unit).localeCompare(String(b.unit),undefined,{numeric:true}));
@@ -15,7 +18,7 @@ export function inspectionReminderPreview(vehicles,drivers,inspections){
   const widths=rows[0].map((_,col)=>Math.max(...rows.map(r=>r[col].length)));
   const line=r=>'| '+r.map((v,i)=>v.padEnd(widths[i])).join(' | ')+' |';
   const table=[line(rows[0]),'|-'+widths.map(w=>'-'.repeat(w)).join('-|-')+'-|',...rows.slice(1).map(line)].join('\n');
-  const notes=g.vehicles.flatMap(v=>[...(v.disposed?['CCS '+v.unit+': marked Disposed; still listed as needing inspection.']:[]),...(v.reported.length?['CCS '+v.unit+': other CC-reported drivers (unconfirmed): '+v.reported.map(clean).join('; ')]:[])]);
+  const notes=g.vehicles.flatMap(v=>[...(v.reported.length?['CCS '+v.unit+': other CC-reported drivers (unconfirmed): '+v.reported.map(clean).join('; ')]:[])]);
   return {...g,text:[`CCS Fleet — Inspection Reminder`,`Company area: ${clean(g.area)} | Market: ${clean(g.market)}`,`Vehicles needing inspection: ${g.vehicles.length}`,table,...notes,'Please arrange inspections and upload completion documents in Vehicle Register → Inspection Needed.','https://ccs-fleetapp.com/#inventory'].join('\n\n')};
  });
  return {channel:'fleet-management-ops',vehicleCount:seen.size,messages,fingerprint:createHash('sha256').update(JSON.stringify(messages)).digest('hex')};
