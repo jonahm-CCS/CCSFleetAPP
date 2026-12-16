@@ -164,7 +164,7 @@ button.primary,nav button.active{background:#007ca8;color:white;font-weight:700}
 
 /* The pattern stays behind the workspace as long registers scroll. */
 .main{position:relative;isolation:isolate;background:#102437}
-.main::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:center center / 100% 100% no-repeat url("./fleet-mesh.svg")}
+.main::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:center center / 100% 100% no-repeat url("./fleet-mesh.svg?v=streaks-1")}
 aside{z-index:5}
 @media(max-width:760px){aside{position:relative}.main::before{background-size:cover;background-position:80% top}}
 .main>footer{background:#101e2e;color:#fff}
@@ -185,3 +185,30 @@ body .evidence-card{background:#fff;color:#101820;--muted:#262c32}
 body .evidence-card :is(.link,a){color:#004968}
 body .overview-gap-grid .overview-metric{background-color:#fff}
 body .overview-gap-grid .overview-metric:hover{background-color:var(--panel-hover)}
+
+/* Cool luminous edges, with stronger feedback for the current selection. */
+:root{--rim:#78ceff;--halo:0 0 0 1px #b9ecff99,0 0 9px #44c3ff80,0 0 22px #008bff42,0 8px 20px #020d1d47}
+body :is(.card,.stat,.driver-metric,.overview-metric,.asset-total-card,
+.reconciliation-metric,.driver-report-summary>div,.evidence-card,.source-card,
+.upload-group:not(.standalone),.insurance-collapse,.missing-count,.histogram-row,.hero){
+ box-shadow:var(--halo);transition:box-shadow .18s,border-color .18s
+}
+body :is(.card,.stat,.driver-metric,.overview-metric,.asset-total-card,
+.reconciliation-metric,.driver-report-summary>div,.evidence-card,.source-card,
+.insurance-collapse,.missing-count,.histogram-row,.hero):not(.source-red,.source-green,.source-blue,.gold,.red,.blue,.green,.overdue,.active,.vehicle-gap-active,.selected,[aria-pressed="true"]){
+ border-color:var(--source-border,var(--border,var(--rim)))
+}
+body :is(.vehicle-gap-active,.card.selected,.driver-metric.selected,.stat[aria-pressed="true"],.overview-metric:hover,.stat:hover,.card:focus-within){
+ box-shadow:0 0 0 2px #b3f7ff,0 0 14px #28deff,0 0 32px #008aff99,inset 0 0 18px #26caff30
+}
+body nav button.active,body .tabs button.active,body button[data-registry-view][aria-pressed="true"],
+body button.compact.active,body button[data-gap-area][aria-pressed="true"]:not(.vehicle-gap-main){
+ background:linear-gradient(115deg,#06446c,#006d95);border:1px solid #7deaff;color:white!important;
+ text-shadow:0 0 6px #7cdfff;box-shadow:inset 0 0 13px #00d5ff69,0 0 6px #44dfffbd,0 0 17px #007aff80
+}
+body nav button.active{border-left:4px solid #75faff}
+body nav button:hover,body button.primary:hover,body button.compact:hover,
+body :is(input,select,textarea):focus-visible{box-shadow:0 0 0 1px #6ddfff,0 0 11px #00aaff99}
+body dialog[open]{border:2px solid #8cdaff;box-shadow:0 0 10px #59caffbd,0 0 34px #139bfa63,0 18px 70px #000a;background:linear-gradient(135deg,#10263d,#09121f)}
+body .dialog-head{background:linear-gradient(115deg,#102339,#153450,#0c1726)}
+@media(prefers-reduced-motion:reduce){.main::before{background-image:url("./fleet-mesh-static.svg")}}
