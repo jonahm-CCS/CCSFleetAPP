@@ -101,13 +101,13 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 
 .driver-check-cards{grid-template-columns:repeat(4,minmax(0,1fr));padding-top:0}.safety-blue{color:#48cbf3!important}@media(max-width:1100px){.driver-check-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.driver-check-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.driver-check-cards{grid-template-columns:1fr}}
 
-/* Pale gray-blue panels within the navy workspace */
-:root{--panel:#e7f0f7;--panel-hover:#d5e5f1;--panel-divider:#b6ccdd;--panel-ink:#162f45;--panel-muted:#415e75;--panel-blue:#00648b}
+/* Neutral light gray panels within the navy workspace */
+:root{--panel:#d9d9d9;--panel-hover:#cecece;--panel-divider:#ababab;--panel-ink:#101820;--panel-muted:#262c32;--panel-blue:#004968}
 .card,.stat,.driver-metric,.overview-metric,.overview-gap-grid .overview-metric,
 .overview-ring>div,.asset-total-card,.reconciliation-metric,.driver-report-summary>div,
 .missing-count,.histogram-row{background-color:var(--panel);color:var(--panel-ink);--muted:var(--panel-muted);--line:var(--panel-divider)}
 .card :is(.card-head,.toolbar,td),.vehicle-gap-grid .card>div{border-color:var(--panel-divider)}
-.card th{background-color:#cedfeb;border-color:var(--panel-divider)}
+.card th{background-color:#c3c3c3;border-color:var(--panel-divider)}
 .card tbody tr:hover,.stat:hover,.overview-gap-grid .overview-metric:hover,
 .overview-metric:hover,.overview-bar:hover,.vehicle-gap-main:hover,
 .driver-metric-main:hover,.histogram-row:hover,.reconciliation-metric>summary:hover,
@@ -118,17 +118,17 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 .reconciliation-metric>summary>small,.driver-report-summary>div small,.histogram-row small{color:var(--panel-muted)}
 .card :is(.link,a,.vehicle-gap-main strong),.overview-metric strong,.asset-total-card strong,.driver-metric-main strong{color:var(--panel-blue)}
 .card .link:hover,.card a:hover{color:#004263;text-decoration:underline}
-:is(.card,.driver-metric,.reconciliation-metric).source-green{--source-text:#096a43}
-:is(.card,.driver-metric,.reconciliation-metric).source-red{--source-text:#aa263d}
+:is(.card,.driver-metric,.reconciliation-metric).source-green{--source-text:#075326}
+:is(.card,.driver-metric,.reconciliation-metric).source-red{--source-text:#870e1c}
 :is(.card,.driver-metric,.reconciliation-metric).source-blue{--source-text:var(--panel-blue)}
 .card:is(.source-green,.source-red,.source-blue) .vehicle-gap-main strong{color:var(--source-text)}
 .card :is(.overdue,.upload-date.overdue small,.warning-text),.overview-metric.warn strong,
 .overview-bar[data-overview-driver="insurance"]{color:#a52338}
-.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]{background:#d4e4ef;color:#193850;border-color:#a1bbcf}
-.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]:hover{background:#c0d8e9}
+.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]{background:#ebebeb;color:#12181e;border-color:#999999}
+.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]:hover{background:#fafafa}
 .stat,.stat:hover{color:var(--panel-ink)!important}
-.stat[style*="63dfa0"],.driver-metric .safety-green,.driver-metric.safety-green{color:#096a43!important}
-.stat[style*="ff9096"],.driver-metric .safety-red,.driver-metric.safety-red{color:#aa263d!important}
+.stat[style*="63dfa0"],.driver-metric .safety-green,.driver-metric.safety-green{color:#075326!important}
+.stat[style*="ff9096"],.driver-metric .safety-red,.driver-metric.safety-red{color:#870e1c!important}
 .stat[style*="ffd078"],.driver-metric .safety-yellow,.driver-metric.safety-yellow{color:#805300!important}
 .driver-metric .safety-blue,.driver-metric.safety-blue{color:var(--panel-blue)!important}
 .card .crash-repair-row>td,.card .crash-repair-row :is(small,.vehicle-name,.section-cell span){color:#fff4cc}
@@ -136,3 +136,28 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 .card :is(.notice,.badge,.driver-histogram-bar,.search-picker-options){--muted:#abc3d6}
 .card .link:hover,.card .sort-button:hover{background:transparent}
 .card .vehicle-gap-main:hover,.overview-metric:hover,.overview-bar:hover,.driver-metric-main:hover{color:var(--panel-ink)}
+
+/* Foreground contrast follows each control's own surface. */
+.card :is(td,th,.card-head p,.vehicle-gap-main small,.section-cell,.vehicle-name,.sort-button),
+.driver-metric-main small,.overview-metric small,.stat-label{font-weight:600}
+.card .section-cell,.card .link{color:#003e72;font-weight:700}
+.card .vehicle-gap-main small,.card td small{color:#22282e}
+.card .vehicle-gap-main>span:first-child{color:var(--source-text,#123243)}
+.vehicle-gap-grid .card{display:flex;flex-direction:column}
+.vehicle-gap-grid .vehicle-gap-main{flex:1;display:flex;flex-flow:row wrap;align-content:flex-start;align-items:center;min-height:0}
+.vehicle-gap-main>:is(strong,small){flex:0 0 100%;text-align:left}
+.vehicle-gap-main>span:first-child{min-height:30px;display:flex;align-items:center}
+.vehicle-gap-main .insurance-priority{margin:0}
+.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main){font-weight:700}
+button:not(.link,.section-cell,.sort-button,.vehicle-gap-main,.driver-metric-main,.overview-metric,.overview-bar,.stat,.histogram-row,.missing-count,[data-gap-area][aria-pressed="false"]),
+:is(.badge:not(.crash-repair-badge),.insurance-priority,.source-dot,.notice,.driver-histogram-bar,.search-picker-option),
+input,textarea,select,aside nav button,.workspace strong,header .eyebrow{
+ color:#fff!important;font-weight:700
+}
+input::placeholder,textarea::placeholder{color:#fff;opacity:1;font-weight:700}
+.card :is(.badge,.notice,.driver-histogram-bar,button.compact,.search-picker-option) small,
+.card .crash-repair-row :is(small,.section-cell,.section-cell span,.vehicle-name,.link),
+.card :is(.notice,.badge,.driver-histogram-bar) .link{color:#fff}
+.card .insurance-priority{background:#711421}
+button.primary,nav button.active{background:#007ca8;color:white;font-weight:700}
+.card .vehicle-gap-main:focus-visible{outline-color:#00567a}
