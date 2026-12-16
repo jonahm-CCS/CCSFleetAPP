@@ -100,3 +100,16 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 #small-title:has(.employee-record-name) small{display:block;font-size:12px;font-weight:400;margin-top:5px;}
 
 .driver-check-cards{grid-template-columns:repeat(4,minmax(0,1fr));padding-top:0}.safety-blue{color:#48cbf3!important}@media(max-width:1100px){.driver-check-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.driver-check-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.driver-check-cards{grid-template-columns:1fr}}
+
+/* Shared card surfaces */
+:root{--panel-gray:#34363a;--panel-hover:#404349;--panel-divider:#51555b}
+.card,.stat,.driver-metric,.overview-metric,.overview-gap-grid .overview-metric,
+.overview-ring>div,.asset-total-card,.reconciliation-metric,.driver-report-summary>div,
+.missing-count,.histogram-row{background-color:var(--panel-gray)}
+.card :is(.card-head,.toolbar,td),.vehicle-gap-grid .card>div{border-color:var(--panel-divider)}
+.card th{background-color:#292c30;border-color:var(--panel-divider)}
+.card tbody tr:hover,.stat:hover,.overview-gap-grid .overview-metric:hover,
+.overview-metric:hover,.overview-bar:hover,.vehicle-gap-main:hover,
+.driver-metric-main:hover,.histogram-row:hover{background-color:var(--panel-hover)}
+.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]{background-color:#282b30;border-color:#595e66}
+.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]:hover{background-color:#464b52}
