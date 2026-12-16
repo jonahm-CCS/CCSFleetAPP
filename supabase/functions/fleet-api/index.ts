@@ -22,6 +22,12 @@ Deno.serve(async req=>{
    try{body=JSON.parse(Buffer.concat(chunks).toString());}catch{return json({error:'Invalid JSON'},400);}
    if(!body||typeof body!=='object'||Array.isArray(body))return json({error:'Object required'},400);
   }
+  if(path==='/api/inspections/require'&&req.method==='POST'){
+   if(typeof body.vehicleId!=='string'||!Number.isInteger(body.version))return json({error:'Refresh the vehicle register and retry.'},400);
+   const {data,error}=await db.rpc('fleet_require_inspection',{vehicle_id:body.vehicleId,vehicle_version:body.version});
+   if(error){console.error(error.code);return json({error:'Inspection save could not be confirmed. Retry safely.'},503)}
+   return json(data,data.error?409:200);
+  }
   const {data:row,error}=await db.from('fleet_state').select('revision,payload').eq('id',1).single();
   if(error)throw error;
   const state=row.payload;const before=JSON.stringify(state);
