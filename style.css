@@ -46,7 +46,7 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 
 .overview-bar[data-overview-driver="insurance"]{color:#ff8c95}.overview-bar[data-overview-driver="insurance"] .overview-track>span{background:#e35c6d}
 
-.asset-total-card{display:flex;flex-direction:column;border:1px solid #2c4658;border-radius:12px;background:#122333;overflow:hidden}.asset-total-card .overview-metric{border:0;flex:1;border-radius:0}.asset-export{align-self:flex-start;margin:0 23px 18px}
+.asset-total-card{display:flex;flex-direction:column;border:1px solid #2c4658;border-radius:12px;background:#122333;overflow:hidden}.asset-total-card .overview-metric{border:0;flex:1;border-radius:0}.asset-export{align-self:flex-start;margin:12px 23px 18px}
 
 /* Match insurance reconciliation and metrics to Insurance uploads. */
 .insurance-collapse,.insurance-review-metrics .driver-metric{border:2px solid #36a96c;border-radius:12px}
