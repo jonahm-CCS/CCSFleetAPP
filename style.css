@@ -236,3 +236,6 @@ body button:is(.warning-action,.danger,[data-record-crash],[data-cancel-crash],[
  background:#8c1739;box-shadow:0 0 10px #fa214eaa
 }
 @media(prefers-reduced-motion:reduce){.fleet-trails{display:none}}
+/* Share one coordinate system across the stars, trails and mesh. */
+.main::before{background-size:100% 100%;background-position:center}
+.fleet-trails{left:0;width:100%;height:100%;filter:drop-shadow(0 0 3px #00bfff)}
