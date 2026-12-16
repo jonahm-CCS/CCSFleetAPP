@@ -26,45 +26,52 @@ const routes=[
  'M70 413L258 608 161 864 0 972',
  'M1596 16L1578 241 1593 469 1576 710 1594 988'
 ];
+// Animate only small individual marks. The mesh stays static.
+function dot(x,y,r,fill){
+ const c=document.createElementNS(layer.namespaceURI,'circle');
+ for(const [name,value] of Object.entries({cx:x,cy:y,r,fill}))c.setAttribute(name,value);
+ layer.append(c);
+ return c;
+}
+let generation=0;
 function layout(){
+ const current=++generation;
+ layer.getAnimations({subtree:true}).forEach(animation=>animation.cancel());
  layer.replaceChildren();
- if(motion.matches)return;
- // Batch scattered stars into independent phases instead of animating 2,418 nodes.
- const groups=Array.from({length:64},()=>[]);
- let seed=947;
- for(let x=1;x<1600;x+=26)for(let y=1;y<1000;y+=26){
-  seed=(Math.imul(1664525,seed)+1013904223)>>>0;
-  groups[seed>>>26].push('M'+x+' '+y+'h.01');
+ if(motion.matches||document.hidden)return;
+ for(let i=0;i<12;i++){
+  const star=dot(1+26*((17*i+9)%61),1+26*((11*i+5)%38),1.4,'#bceeff');
+  star.animate([{opacity:.05},{opacity:.05,offset:.6},{opacity:.75,offset:.8},{opacity:.05}],
+   {duration:9000+300*i,delay:-i*1871,iterations:Infinity,easing:'ease-in-out'});
  }
- groups.forEach((dots,i)=>{
-  const stars=document.createElementNS(layer.namespaceURI,'path');
-  stars.setAttribute('d',dots.join(''));
-  stars.setAttribute('stroke',i%3?'#c6f4ff':'#75cbff');
-  stars.setAttribute('stroke-linecap','round');
-  stars.setAttribute('fill','none');
-  layer.append(stars);
-  const duration=4200+(i*937)%4800;
-  stars.animate([{opacity:.05,strokeWidth:'1.3px'}, {offset:.38,opacity:.12,strokeWidth:'1.5px'},
-   {offset:.5,opacity:i%4?.62:1,strokeWidth:i%4?'2.2px':'3.4px'},
-   {offset:.66,opacity:.09,strokeWidth:'1.5px'},{opacity:.05,strokeWidth:'1.3px'}],
-   {duration,delay:-duration*i/64,iterations:Infinity,easing:'ease-in-out'});
- });
- for(const [i,path] of routes.entries()){
-  const line=(color,size,opacity)=>{
-   const p=document.createElementNS(layer.namespaceURI,'path');
-   for(const [key,value] of Object.entries({d:path,fill:'none',stroke:color,'stroke-width':size,'stroke-opacity':opacity,'stroke-linecap':'round'}))p.setAttribute(key,value);
-   layer.append(p);return p;
-  };
-  const length=line('#4eccff',.8,.11).getTotalLength();
-  const duration=(length+155)/255,delay=-duration*((i*.618+.31)%1);
-  for(const [tail,color,size,opacity] of [[124,'#007aff',6,.16],[96,'#008cff',2,.55],[54,'#00d9ff',2,.92],[23,'#6dfaff',3,1],[6,'white',4,1]]){
-   const p=line(color,size,opacity);
-   p.setAttribute('stroke-dasharray',tail+' '+(length+400));
-   p.animate([{strokeDashoffset:String(tail+10)},{strokeDashoffset:String(tail-length-145)}],
-    {duration:duration*1000/0.85,delay:delay*1000/0.85,iterations:Infinity,easing:'linear'});
+ function trace(index){
+  if(current!==generation)return;
+  const points=[...routes[index].matchAll(/(-?\d+) (\d+)/g)].map(m=>[+m[1],+m[2]]);
+  let length=0;
+  const frames=points.map(([x,y],i)=>{
+   if(i)length+=Math.hypot(x-points[i-1][0],y-points[i-1][1]);
+   return {transform:'translate('+x+'px,'+y+'px)',offset:length};
+  });
+  frames.forEach(frame=>frame.offset/=length);
+  const duration=length/85*1000;
+  const group=document.createElementNS(layer.namespaceURI,'g');
+  layer.append(group);
+  const animations=[];
+  for(let j=0;j<16;j++){
+   const c=dot(0,0,j===0?2.6:1.9-j*.065,j===0?'white':'#54eaff');
+   group.append(c);
+   c.style.opacity=String((1-j/16)**2);
+   c.animate(frames,{duration,delay:j*35,fill:'both'});
+   animations.push(c.animate([{opacity:0},{opacity:+c.style.opacity,offset:.05},{opacity:+c.style.opacity,offset:.94},{opacity:0}],{duration,delay:j*35,fill:'both'}));
   }
+  animations.at(-1).onfinish=()=>{
+   group.remove();
+   trace((index+7)%routes.length);
+  };
  }
+ trace(3);
+ trace(6);
 }
 layout();
-
 motion.addEventListener('change',layout);
+document.addEventListener('visibilitychange',layout);
