@@ -101,15 +101,38 @@ tr.crash-repair-row>td:first-child{border-left:4px solid #facc15}
 
 .driver-check-cards{grid-template-columns:repeat(4,minmax(0,1fr));padding-top:0}.safety-blue{color:#48cbf3!important}@media(max-width:1100px){.driver-check-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){.driver-check-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.driver-check-cards{grid-template-columns:1fr}}
 
-/* Shared card surfaces */
-:root{--panel-gray:#34363a;--panel-hover:#404349;--panel-divider:#51555b}
+/* Pale gray-blue panels within the navy workspace */
+:root{--panel:#e7f0f7;--panel-hover:#d5e5f1;--panel-divider:#b6ccdd;--panel-ink:#162f45;--panel-muted:#415e75;--panel-blue:#00648b}
 .card,.stat,.driver-metric,.overview-metric,.overview-gap-grid .overview-metric,
 .overview-ring>div,.asset-total-card,.reconciliation-metric,.driver-report-summary>div,
-.missing-count,.histogram-row{background-color:var(--panel-gray)}
+.missing-count,.histogram-row{background-color:var(--panel);color:var(--panel-ink);--muted:var(--panel-muted);--line:var(--panel-divider)}
 .card :is(.card-head,.toolbar,td),.vehicle-gap-grid .card>div{border-color:var(--panel-divider)}
-.card th{background-color:#292c30;border-color:var(--panel-divider)}
+.card th{background-color:#cedfeb;border-color:var(--panel-divider)}
 .card tbody tr:hover,.stat:hover,.overview-gap-grid .overview-metric:hover,
 .overview-metric:hover,.overview-bar:hover,.vehicle-gap-main:hover,
-.driver-metric-main:hover,.histogram-row:hover{background-color:var(--panel-hover)}
-.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]{background-color:#282b30;border-color:#595e66}
-.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]:hover{background-color:#464b52}
+.driver-metric-main:hover,.histogram-row:hover,.reconciliation-metric>summary:hover,
+.insurance-review-metrics .driver-metric-main:hover,.insurance-review-metrics .source-blue .driver-metric-main:hover{background-color:var(--panel-hover)}
+.card :is(th,.sort-button,.vehicle-name,.section-cell span,.vehicle-gap-main),
+.stat strong,.overview-bar,.overview-ring strong,.driver-metric-main,.histogram-row b{color:var(--panel-ink)}
+.card :is(.empty,.muted,.overview-footnote),.overview-metric small,.overview-ring span,
+.reconciliation-metric>summary>small,.driver-report-summary>div small,.histogram-row small{color:var(--panel-muted)}
+.card :is(.link,a,.vehicle-gap-main strong),.overview-metric strong,.asset-total-card strong,.driver-metric-main strong{color:var(--panel-blue)}
+.card .link:hover,.card a:hover{color:#004263;text-decoration:underline}
+:is(.card,.driver-metric,.reconciliation-metric).source-green{--source-text:#096a43}
+:is(.card,.driver-metric,.reconciliation-metric).source-red{--source-text:#aa263d}
+:is(.card,.driver-metric,.reconciliation-metric).source-blue{--source-text:var(--panel-blue)}
+.card:is(.source-green,.source-red,.source-blue) .vehicle-gap-main strong{color:var(--source-text)}
+.card :is(.overdue,.upload-date.overdue small,.warning-text),.overview-metric.warn strong,
+.overview-bar[data-overview-driver="insurance"]{color:#a52338}
+.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]{background:#d4e4ef;color:#193850;border-color:#a1bbcf}
+.vehicle-gap-grid button[data-gap-area]:not(.vehicle-gap-main)[aria-pressed="false"]:hover{background:#c0d8e9}
+.stat,.stat:hover{color:var(--panel-ink)!important}
+.stat[style*="63dfa0"],.driver-metric .safety-green,.driver-metric.safety-green{color:#096a43!important}
+.stat[style*="ff9096"],.driver-metric .safety-red,.driver-metric.safety-red{color:#aa263d!important}
+.stat[style*="ffd078"],.driver-metric .safety-yellow,.driver-metric.safety-yellow{color:#805300!important}
+.driver-metric .safety-blue,.driver-metric.safety-blue{color:var(--panel-blue)!important}
+.card .crash-repair-row>td,.card .crash-repair-row :is(small,.vehicle-name,.section-cell span){color:#fff4cc}
+.card .crash-repair-row .link,.card :is(.notice,.badge,.driver-histogram-bar) .link{color:#80dbff}
+.card :is(.notice,.badge,.driver-histogram-bar,.search-picker-options){--muted:#abc3d6}
+.card .link:hover,.card .sort-button:hover{background:transparent}
+.card .vehicle-gap-main:hover,.overview-metric:hover,.overview-bar:hover,.driver-metric-main:hover{color:var(--panel-ink)}
