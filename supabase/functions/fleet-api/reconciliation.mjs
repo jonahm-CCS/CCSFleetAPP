@@ -25,12 +25,12 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
  const assetSources=['bancorp','moventum','balance'];
  function syncAssetCoverage(){
   const sources=all('sources'),refs=all('evidence'),uploads=all('uploads');
-  const present=id=>refs.some(e=>e.active!==false&&e.vehicleId===id&&assetSources.includes(e.sourceId)&&(!sources.find(s=>s.id===e.sourceId)?.lastAcceptedUploadId||e.uploadId===sources.find(s=>s.id===e.sourceId).lastAcceptedUploadId||e.automatic&&e.uploadId===sources.find(s=>s.id===e.sourceId)?.pendingUploadId));
+  const present=(id,vin)=>refs.some(e=>e.active!==false&&e.vehicleId===id&&assetSources.includes(e.sourceId)&&(e.kbbSupplement?e.confirmedVin===vin:!sources.find(s=>s.id===e.sourceId)?.lastAcceptedUploadId||e.uploadId===sources.find(s=>s.id===e.sourceId).lastAcceptedUploadId||e.automatic&&e.uploadId===sources.find(s=>s.id===e.sourceId)?.pendingUploadId));
   for(const issue of all('issues').filter(i=>i.status==='Open'&&i.field==='sourcePresence'&&!i.assetCoverage)){
    if(assetSources.includes(uploads.find(u=>u.id===issue.uploadId)?.sourceId))put('issues',{...issue,status:'Resolved',resolution:'Replaced by combined Bancorp / Moventum / asset coverage check.',resolvedAt:now()});
   }
   for(const v of vehicles()){
-   const id='asset-coverage-'+v.id,old=all('issues').find(i=>i.id===id),missing=v.operationalState!=='Disposed'&&!present(v.id);
+   const id='asset-coverage-'+v.id,old=all('issues').find(i=>i.id===id),missing=v.operationalState!=='Disposed'&&!present(v.id,v.vin);
    if(missing&&(!old||old.status==='Resolved'&&!old.acknowledged))put('issues',{id,vehicleId:v.id,field:'sourcePresence',assetCoverage:true,message:'No lease or accounting asset source',details:'Not found in Bancorp, Moventum or the asset list. At least one source is required; multiple sources are allowed.',status:'Open'});
    if(!missing&&old&&(old.status!=='Resolved'||old.acknowledged))put('issues',{...old,status:'Resolved',resolution:'Vehicle has an asset source or is disposed.',acknowledged:false,resolvedAt:now()});
   }
