@@ -89,7 +89,7 @@ function csvText(rows,baseHeaders=[]){const headers=[...new Set([...baseHeaders,
 function downloadCsv(name,rows,headers=[]){const url=URL.createObjectURL(new Blob([csvText(rows,headers)],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download=name+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(`Exported ${rows.length} matching rows across all pages.`);}
 function exportTable(kind,context){if(kind==='vehicles')downloadCsv('CCS-vehicles-filtered',vehicleExportRows(),['unitNumber','vin','plate','section','driverName','inSamsara']);else if(kind==='drivers')downloadCsv('CCS-drivers-filtered',driverExportRows(),['name','employeeId','role']);else if(kind==='reviews'){const ids=new Set(filtered().map(v=>v.id));downloadCsv('CCS-reviews-filtered',data.issues.filter(i=>i.status==='Open'&&ids.has(i.vehicleId)).map(i=>({...i,vehicleNumber:getV(i.vehicleId)?.unitNumber,vin:getV(i.vehicleId)?.vin,plate:getV(i.vehicleId)?.plate})),['vehicleNumber','vin','plate','message']);}else if(kind.startsWith('insurance-')){const report=context==='pending'?pendingSource?.insuranceComparison:data.insuranceComparison;downloadCsv('CCS-'+kind,report?.[kind.slice(10)]||[],['name','employeeId','locator']);}else if(kind==='source-review')downloadCsv('CCS-source-comparison',pendingSource?.rows||[],['locator','kind','status','message','targetId','fields','changes']);}
 function toast(m){$('#toast').textContent=m;$('#toast').className='visible';setTimeout(()=>$('#toast').className='',5500);}
-async function api(path,method='GET',body){if(body?.base64&&/\.(pdf|docx)$/i.test(body.filename||'')&&path.startsWith('/api/source-upload/'))body={...body,extractedText:await extractDocumentText(body.filename,body.base64)};let r;try{r=await fetch(API_BASE+path,{method,headers:body?{'Content-Type':'application/json','X-CCS-Token':data.token}:{},body:body?JSON.stringify(body):undefined});}catch{throw Error('Connection to CCS Fleet was lost. Check your internet connection and refresh. Check Source Comparison for a pending upload before retrying.');}const j=await r.json();if(!r.ok)throw Error(j.error||(j.code==='WORKER_RESOURCE_LIMIT'?'The comparison exceeded the server compute limit. Your upload is saved; reopen the pending review.':j.message)||'Request failed (HTTP '+r.status+').');return j;}
+async function api(path,method='GET',body,signal){if(body?.base64&&/\.(pdf|docx)$/i.test(body.filename||'')&&path.startsWith('/api/source-upload/'))body={...body,extractedText:await extractDocumentText(body.filename,body.base64)};let r;try{r=await fetch(API_BASE+path,{method,signal,headers:body?{'Content-Type':'application/json','X-CCS-Token':data.token}:{},body:body?JSON.stringify(body):undefined});}catch{throw Error('Connection to CCS Fleet was lost. Check your internet connection and refresh. Check Source Comparison for a pending upload before retrying.');}const j=await r.json();if(!r.ok)throw Error(j.error||(j.code==='WORKER_RESOURCE_LIMIT'?'The comparison exceeded the server compute limit. Your upload is saved; reopen the pending review.':j.message)||'Request failed (HTTP '+r.status+').');return j;}
 
 async function previewUpload(body){const job=await api('/api/source-upload/jobs','POST',body);if(job.status!=='complete')throw Error('Comparison did not complete. Check Source Comparison before retrying.');return job.result;}
 function driverListed(d){if(data.insuranceComparison)return data.insuranceComparison.matchedIds.includes(d.id);const source=data.sources.find(s=>s.id==='drivers');return data.driverEvidence.some(e=>e.driverId===d.id&&e.sourceId==='drivers'&&(!source?.lastAcceptedUploadId||e.uploadId===source.lastAcceptedUploadId));}
@@ -252,9 +252,17 @@ document.addEventListener('click',async event=>{const el=event.target.closest('b
  if(el.dataset.inspectionReminderStatus)await inspectionReminderResult(el.dataset.inspectionReminderStatus);
  if(el.dataset.requireInspection){
   const v=getV(el.dataset.requireInspection);
-  el.disabled=true;
-  try{await api('/api/inspections/require','POST',{vehicleId:v.id,version:v.version});await refresh();toast(label(v)+' added to Inspection Needed');}
-  finally{el.disabled=false}
+  el.disabled=true;el.textContent='Saving…';
+  try{
+   const item=await api('/api/inspections/require','POST',{vehicleId:v.id,version:v.version},AbortSignal.timeout(18000));
+   if(item.status!=='Needed'||item.vehicleId!==v.id)throw Error('Inspection save could not be confirmed.');
+   data.inspections=[...(data.inspections||[]).filter(i=>i.id!==item.id),item];
+   render();toast(label(v)+' added to Inspection Needed');
+  }catch(error){
+   el.disabled=false;el.textContent='Retry inspection';
+   toast(error.message.includes('Refresh')||error.message.includes('exempt')?error.message:'Save unconfirmed for '+label(v)+'. Retry safely. Duplicate requests are ignored.');
+  }
+  return;
  }
  if(el.dataset.completeInspection)inspectionCompletionModal(el.dataset.completeInspection);
  if(el.dataset.registryView){nav('inventory');filter=['disposed','inspections'].includes(el.dataset.registryView)?el.dataset.registryView:'all';render();}
