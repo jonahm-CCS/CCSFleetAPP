@@ -282,3 +282,13 @@ body .driver-caution.safety-red{border-color:#ff8c95}
  max-width:100%;
  overflow-wrap:anywhere;
 }
+
+/* Archive queue stays visible while employees continue working elsewhere. */
+.archive-queue-status:not([hidden]){margin:22px 35px 0;padding:13px 15px;border:2px solid #75caff;border-radius:10px;background:white;color:#172e40;box-shadow:var(--halo)}
+.archive-queue-heading{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.archive-queue-heading small,.archive-queue-row small{color:#34495a;font-size:12px}
+.archive-queue-row{display:flex;align-items:center;flex-wrap:wrap;gap:9px;border-top:1px solid #dce4ec;padding:8px 0}
+.archive-queue-row small{flex:1;min-width:140px}
+td .archive-row-status:not([hidden]){display:table;margin-top:5px}
+.archive-row-status[hidden]{display:none!important}
+@media(max-width:800px){.archive-queue-status:not([hidden]){margin:15px 16px 0}}
