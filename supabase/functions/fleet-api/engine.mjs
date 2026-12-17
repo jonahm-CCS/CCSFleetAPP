@@ -250,9 +250,17 @@ export async function handleFleet(state,path,method,b){
     tx(()=>{put('drivers',d);if(vehicle){const next={...vehicle,driver:d.name,driverId:d.id,version:vehicle.version+1,updatedAt:now()};put('vehicles',next);audit('Driver assignment',next,d.name+' assigned when added manually.',vehicle);}audit('Driver added',null,d.name+' added manually; pending CC roster match.');});send(res,d,201);return;
    }
    if(path==='/api/vehicles'&&method==='POST'){const v=clean(b);uniqueUnit(v);tx(()=>{put('vehicles',v);audit('Create',v,'Manual vehicle record created.');});linkDrivers();send(res,get('vehicles',v.id),201);return;}
-   const vm=path.match(/^\/api\/vehicles\/([^/]+)(?:\/(verify|merge|driver|section|crashes|confirm-asset))?$/);
+   const vm=path.match(/^\/api\/vehicles\/([^/]+)(?:\/(verify|merge|driver|section|crashes|confirm-asset|samsara-exemption))?$/);
    if(vm){const old=get('vehicles',vm[1]);requireThat(!old.mergedInto,'This record was merged.',409);version(old,b||{});
     if(method==='PUT'&&!vm[2]){const v=clean(b,old);if(String(v.unitNumber)!==String(old.unitNumber))uniqueUnit(v);tx(()=>{put('vehicles',v);syncPool();if(b.assignmentDriverId!==undefined)assignDriver(v.id,b.assignmentDriverId,b);audit('Edit',v,b.note||'Master record updated; verification reset.',old);});linkDrivers();send(res,get('vehicles',v.id));return;}
+    if(method==='POST'&&vm[2]==='samsara-exemption'){
+     requireThat(typeof b.active==='boolean','Choose add or remove exemption.');
+     requireThat(typeof b.comment==='string'&&b.comment.trim().length>=3&&b.comment.length<=5000,'A reason is required (3–5,000 characters).');
+     requireThat((old.samsaraExemption?.active===true)!==b.active,'Exemption status already changed. Reopen the vehicle.',409);
+     const entry={active:b.active,comment:b.comment.trim(),at:now()};
+     const v={...old,samsaraExemption:entry,samsaraExemptionHistory:[...(old.samsaraExemptionHistory||[]),entry],version:old.version+1,updatedAt:now()};
+     tx(()=>{put('vehicles',v);audit('Samsara exemption '+(entry.active?'added':'removed'),v,entry.comment,old);});send(res,v);return;
+    }
     if(method==='POST'&&vm[2]==='confirm-asset'){
      const source=all('sources').find(s=>s.id==='balance');
      const refs=all('evidence').filter(e=>e.active!==false&&e.vehicleId===old.id&&e.sourceId==='balance'&&(!source?.lastAcceptedUploadId||e.uploadId===source.lastAcceptedUploadId||e.automatic&&e.uploadId===source.pendingUploadId));
