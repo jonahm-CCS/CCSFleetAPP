@@ -22,6 +22,34 @@ Deno.serve(async req=>{
    try{body=JSON.parse(Buffer.concat(chunks).toString());}catch{return json({error:'Invalid JSON'},400);}
    if(!body||typeof body!=='object'||Array.isArray(body))return json({error:'Object required'},400);
   }
+  // Archive jobs are tiny durable writes, independent of the large shared state document.
+  const archiveFields='id,driver_id,expected_version,status,attempts,detail,created_at,updated_at,next_attempt_at';
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if(path==='/api/driver-archive-jobs'&&req.method==='GET'){
+   const recent=new Date(Date.now()-24*60*60*1000).toISOString();
+   const {data,error}=await db.from('fleet_archive_jobs').select(archiveFields).or('status.eq.queued,updated_at.gte.'+recent).order('created_at',{ascending:false}).limit(500);
+   if(error)throw error;return json(data);
+  }
+  if(path==='/api/driver-archive-jobs'&&req.method==='POST'){
+   if(typeof body.requestId!=='string'||!uuid.test(body.requestId)||typeof body.driverId!=='string'||!uuid.test(body.driverId)||!Number.isInteger(body.version)||body.version<0||body.version>2147483647||typeof body.note!=='string'||body.note.trim().length<3||body.note.length>5000)return json({error:'Choose a driver and enter a valid archive reason.'},400);
+   const insert={id:body.requestId,driver_id:body.driverId,expected_version:body.version,note:body.note.trim()};
+   const {data,error}=await db.from('fleet_archive_jobs').insert(insert).select(archiveFields).single();
+   if(!error)return json(data,202);
+   if(error.code!=='23505')throw error;
+   // A lost acknowledgement or duplicate click returns the original job.
+   const {data:prior,error:findError}=await db.from('fleet_archive_jobs').select(archiveFields).eq('id',insert.id).maybeSingle();
+   if(findError)throw findError;
+   if(prior){if(prior.driver_id!==insert.driver_id||prior.expected_version!==insert.expected_version)return json({error:'Archive request ID already used.'},409);return json(prior,prior.status==='queued'?202:200);}
+   const {data:pending,error:pendingError}=await db.from('fleet_archive_jobs').select(archiveFields).eq('driver_id',insert.driver_id).eq('expected_version',insert.expected_version).eq('status','queued').maybeSingle();
+   if(pendingError)throw pendingError;if(pending)return json(pending,202);
+   return json({error:'Archive queue changed. Please reopen the driver record and retry.'},409);
+  }
+  const cancelArchive=path.match(/^\/api\/driver-archive-jobs\/([0-9a-f-]+)\/cancel$/i);
+  if(cancelArchive&&req.method==='POST'){
+   if(!uuid.test(cancelArchive[1]))return json({error:'Invalid archive request.'},400);
+   const {data,error}=await db.from('fleet_archive_jobs').update({status:'canceled',detail:'Canceled before archiving.',updated_at:new Date().toISOString()}).eq('id',cancelArchive[1]).eq('status','queued').select(archiveFields).maybeSingle();
+   if(error)throw error;return data?json(data):json({error:'The request has already changed. Check archive status.'},409);
+  }
   if(path==='/api/inspections/require'&&req.method==='POST'){
    if(typeof body.vehicleId!=='string'||!Number.isInteger(body.version))return json({error:'Refresh the vehicle register and retry.'},400);
    const {data,error}=await db.rpc('fleet_require_inspection',{vehicle_id:body.vehicleId,vehicle_version:body.version});
