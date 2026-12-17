@@ -27,10 +27,17 @@ test('vehicle exemption persists, records a reason and date, preserves equipment
 });
 test('missing Samsara predicate excludes only exempt, disposed, merged or actually listed vehicles',()=>{
  const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
- const code=app.split('\n').filter(l=>/^const (samsaraExempt|needsSamsara)=/.test(l)).join('\n');
+ const code=app.split('\n').filter(l=>/^const (assetTypeOf|isTrailer|samsaraExempt|needsSamsara|assetScopeMatch)=/.test(l)).join('\n');
  const c=vm.createContext({sourceState:v=>v.equipment||'Not listed'});
- vm.runInContext(code+';this.check=needsSamsara;this.exempt=samsaraExempt;',c);
+ vm.runInContext(code+';this.check=needsSamsara;this.exempt=samsaraExempt;this.type=assetTypeOf;this.scope=assetScopeMatch;',c);
  assert.equal(c.check({}),true);
+ assert.equal(c.check({assetType:'Trailer'}),false);
+ assert.equal(c.check({make:'TRAILER',model:'TCTR'}),false);
+ assert.equal(c.check({model:'Trailer #1'}),false);
+ assert.equal(c.check({assetType:'Vehicle',make:'TRAILER'}),true);
+ assert.equal(c.scope({assetType:'Trailer'},'vehicles'),false);
+ assert.equal(c.scope({assetType:'Trailer'},'trailers'),true);
+ assert.equal(c.scope({assetType:'Vehicle'},'all'),true);
  assert.equal(c.check({samsaraExemption:{active:true}}),false);
  assert.equal(c.check({samsaraExemption:{active:false}}),true);
  assert.equal(c.check({equipment:'Listed'}),false);
@@ -39,4 +46,22 @@ test('missing Samsara predicate excludes only exempt, disposed, merged or actual
  assert.equal(c.exempt({equipment:'Listed',samsaraExemption:{active:true}}),true);
  assert.match(app,/fleet\.filter\(needsSamsara\)/);
  assert.match(app,/filter==='samsara'&&needsSamsara\(v\)/);
+});
+
+test('new trailer defaults exempt through type and can be reclassified without destroying a manual exemption',async()=>{
+ const s=seedFromSnapshot(JSON.parse(readFileSync(new URL('../snapshot.json',import.meta.url))));
+ const made=await request(s,'/api/vehicles','POST',{assetType:'Trailer',model:'Test trailer',section:'',ownership:'CCS owned'});
+ assert.equal(made.assetType,'Trailer');
+ const bootTrailer=(await request(s,'/api/bootstrap')).vehicles.find(v=>v.id===made.id);assert.equal(bootTrailer.samsaraExempt,true);assert.equal(bootTrailer.samsaraExemptionMode,'Trailer');
+ await assert.rejects(()=>request(s,'/api/vehicles/'+made.id+'/samsara-exemption','POST',{version:made.version,active:false,comment:'Test removal'}),/automatically Samsara exempt/);
+ const saved=await request(s,'/api/vehicles/'+made.id,'PUT',{version:made.version,assetType:'Vehicle'});
+ assert.equal(saved.assetType,'Vehicle');
+ const ex=await request(s,'/api/vehicles/'+made.id+'/samsara-exemption','POST',{version:saved.version,active:true,comment:'Approved manual exemption'});
+ const asTrailer=await request(s,'/api/vehicles/'+made.id,'PUT',{version:ex.version,assetType:'Trailer'});
+ assert.equal(asTrailer.assetType,'Trailer');assert.deepEqual(asTrailer.samsaraExemption,ex.samsaraExemption);
+ const asVehicle=await request(s,'/api/vehicles/'+made.id,'PUT',{version:asTrailer.version,assetType:'Vehicle'});
+ assert.equal(asVehicle.assetType,'Vehicle');assert.equal(asVehicle.samsaraExemption.active,true);
+ await assert.rejects(()=>request(s,'/api/vehicles/'+made.id,'PUT',{version:asVehicle.version,assetType:'Bike'}),/Vehicle or Trailer/);
+ const legacy=await request(s,'/api/vehicles','POST',{make:'TRAILER',model:'TCTR',section:''});
+ assert.equal(legacy.assetType,'Trailer');
 });
