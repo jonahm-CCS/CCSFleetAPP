@@ -263,3 +263,10 @@ body .driver-caution.safety-red{border-color:#ff8c95}
 #drawer .tabs{gap:4px;padding-inline:16px}
 #drawer .tabs button{padding-inline:14px;flex:none;border:1px solid transparent}
 #drawer .tabs button.active{border-color:#7deaff}
+
+/* Gold highlights for vehicles undergoing crash repairs. */
+.card tr.crash-repair-row>td{background:linear-gradient(#f4d99b,#e8bd69)!important;border-bottom-color:#b57b21;color:#30200b}
+.card tr.crash-repair-row:hover>td{background:linear-gradient(#f2d18a,#e2ae51)!important}
+.card tr.crash-repair-row>td:first-child{border-left-color:#aa6810}
+.card tr.crash-repair-row :is(small,.section-cell,.section-cell span,.vehicle-name,.link){color:#30200b}
+.badge.crash-repair-badge{background:#714006;color:white;border-color:#a96710}
