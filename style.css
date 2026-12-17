@@ -292,3 +292,14 @@ body .driver-caution.safety-red{border-color:#ff8c95}
 td .archive-row-status:not([hidden]){display:table;margin-top:5px}
 .archive-row-status[hidden]{display:none!important}
 @media(max-width:800px){.archive-queue-status:not([hidden]){margin:15px 16px 0}}
+
+/* Keep Samsara exemptions separated from the source indicators; match the fleet gold palette. */
+td .badge.samsara-exempt-badge{
+ display:table;
+ margin-top:8px;
+ padding:5px 9px;
+ background:linear-gradient(#f4d99b,#e8bd69);
+ border:1px solid #b57b21;
+ color:#30200b!important;
+ font-weight:800;
+}
