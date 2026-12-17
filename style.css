@@ -270,3 +270,15 @@ body .driver-caution.safety-red{border-color:#ff8c95}
 .card tr.crash-repair-row>td:first-child{border-left-color:#aa6810}
 .card tr.crash-repair-row :is(small,.section-cell,.section-cell span,.vehicle-name,.link){color:#30200b}
 .badge.crash-repair-badge{background:#714006;color:white;border-color:#a96710}
+
+/* Fit large currency amounts to their own card, not the browser viewport. */
+.asset-total-card{container-type:inline-size;min-width:0}
+.asset-total-card>.overview-metric{min-width:0;width:100%;padding-inline:clamp(12px,8cqw,23px)}
+.asset-total-card>.overview-metric strong{
+ font-size:22px;
+ font-size:clamp(15px,11.5cqw,36px);
+ font-variant-numeric:tabular-nums;
+ letter-spacing:-.02em;
+ max-width:100%;
+ overflow-wrap:anywhere;
+}
