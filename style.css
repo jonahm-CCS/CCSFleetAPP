@@ -258,3 +258,8 @@ body .driver-caution.safety-red{border-color:#ff8c95}
   gap: 12px;
   padding-inline: 16px;
 }
+
+/* Keep vehicle tab labels clear of the illuminated selection border. */
+#drawer .tabs{gap:4px;padding-inline:16px}
+#drawer .tabs button{padding-inline:14px;flex:none;border:1px solid transparent}
+#drawer .tabs button.active{border-color:#7deaff}
