@@ -11,7 +11,7 @@ import {driverNameMatches} from './insurance-drivers.mjs';
 import {connectDrivers,planDriverLinks} from './driver-links.mjs';
 import {setupReconciliation} from './reconciliation.mjs';
 const ROOT='/tmp';
-export const FIELDS=['section','serviceVehicleNumber','unitNumber','vin','year','make','model','plate','plateState','location','region','ownership','registrationExpiry','insuranceExpiry','odometer','odometerDate','fuelProvider','fuelCard','tollTag','condition','operationalState','lastOilChange','lastOilMileage','pmDueDate','pmDueMiles','tireCondition','mechanicalNotes','notes'];
+export const FIELDS=['assetType','section','serviceVehicleNumber','unitNumber','vin','year','make','model','plate','plateState','location','region','ownership','registrationExpiry','insuranceExpiry','odometer','odometerDate','fuelProvider','fuelCard','tollTag','condition','operationalState','lastOilChange','lastOilMileage','pmDueDate','pmDueMiles','tireCondition','mechanicalNotes','notes'];
 export const CHECKS=['identity','location','ownership','registration','insurance','condition','maintenance','equipment'];
 const now=()=>new Date().toISOString();
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
@@ -23,8 +23,11 @@ export function parseCSV(text){
  const headers=(rows.shift()||[]).map(x=>x.trim().replace(/^\uFEFF/,''));requireThat(headers.includes('vin'),'CSV needs a vin column.');requireThat(new Set(headers).size===headers.length,'Duplicate CSV headers.');requireThat(rows.length<=3000,'Limit CSV to 3,000 rows.');
  return rows.filter(r=>r.some(c=>c.trim())).map((r,i)=>{requireThat(r.length===headers.length,`CSV row ${i+2} has the wrong number of columns.`);return Object.fromEntries(headers.map((h,j)=>[h,r[j].trim()]));});
 }
+const assetTypeOf=v=>v.assetType==='Vehicle'?'Vehicle':v.assetType==='Trailer'||/^trailer$/i.test(String(v.make||'').trim())||/^trailer(?:\s|#|$)/i.test(String(v.model||'').trim())?'Trailer':'Vehicle';
 function clean(input,old={}){
  const v={...old};for(const key of FIELDS){if(input[key]!==undefined){requireThat(['string','number'].includes(typeof input[key]),`Invalid ${key}.`);v[key]=String(input[key]).trim();requireThat(v[key].length<5000,`${key} is too long.`);}else if(v[key]===undefined)v[key]='';}
+ if(input.assetType!==undefined)requireThat(['Vehicle','Trailer'].includes(input.assetType),'Choose Vehicle or Trailer.');
+ v.assetType=assetTypeOf(v);
  requireThat(['','Services','Valet','Sales'].includes(v.section),'Choose Services, Valet, Sales, or leave section blank.');
  if(input.section!==undefined&&input.section!==old.section)v.sectionSource='Manual';
  v.vin=v.vin.toUpperCase().replace(/\s/g,'');v.plate=v.plate.toUpperCase();v.plateState=v.plateState.toUpperCase();
@@ -35,7 +38,7 @@ function clean(input,old={}){
  requireThat(['Unknown','Available','Maintenance','Out of service','Disposed'].includes(v.operationalState||'Unknown'),'Invalid operational status.');
  if(old.crashRepairActive&&v.operationalState!=='Disposed')v.operationalState='Out of service';v.operationalState=v.operationalState||'Unknown';v.condition=v.condition||'Unknown';v.driver=old.driver||'';v.id=old.id||randomUUID();v.createdAt=old.createdAt||now();v.updatedAt=now();v.version=(old.version||0)+1;
  v.checks=old.checks||{};v.verificationStatus=old.verificationStatus||'Not yet verified';
- if(FIELDS.some(k=>String(v[k]??'')!==String(old[k]??''))){v.verificationStatus='Not yet verified';v.checks={};v.verifiedAt='';v.verifiedBy='';}
+ if(FIELDS.some(k=>k==='assetType'?assetTypeOf(old)!==v.assetType:String(v[k]??'')!==String(old[k]??''))){v.verificationStatus='Not yet verified';v.checks={};v.verifiedAt='';v.verifiedBy='';}
  return v;
 }
 
@@ -93,7 +96,7 @@ export async function handleFleet(state,path,method,b){
  const send=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  const csvCell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
  async function run(){
-   if(path==='/api/bootstrap'&&method==='GET'){tx(()=>reconciliation.syncAssetCoverage());send(res,{inspectionExempt:all('vehicles').filter(v=>!eligibleForInspection(v)).map(v=>v.id),inspections:all('inspections').filter(i=>i.status!=='Needed'||eligibleForInspection(all('vehicles').find(v=>v.id===i.vehicleId))),driverIssues:all('driverIssues'),slackEvents:all('slackEvents').slice(-300).reverse(),slackConnection:all('slackConnection')[0]||null,driverLinkChecks:planDriverLinks(active(),reconciliation.currentDrivers()),insuranceComparison:reconciliation.insuranceReport(),token,vehicles:active(),drivers:reconciliation.currentDrivers().map(driverWithFlags),archivedDrivers:all('drivers').filter(d=>d.archived).map(driverWithFlags),driverEvidence:all('driverEvidence'),assignmentEvidence:all('assignmentEvidence'),sourceTypes:reconciliation.sourceTypes,uploads:all('uploads').map(u=>({id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,acceptedAt:u.acceptedAt,status:u.status,storageAvailable:!!u.storagePath})),initialCCAvailable:false,sources:all('sources'),evidence:all('evidence'),issues:all('issues'),documents:all('documents').map(({base64,...d})=>d),audit:state.audit.slice(-300).reverse()});return;}
+   if(path==='/api/bootstrap'&&method==='GET'){tx(()=>reconciliation.syncAssetCoverage());send(res,{inspectionExempt:all('vehicles').filter(v=>!eligibleForInspection(v)).map(v=>v.id),inspections:all('inspections').filter(i=>i.status!=='Needed'||eligibleForInspection(all('vehicles').find(v=>v.id===i.vehicleId))),driverIssues:all('driverIssues'),slackEvents:all('slackEvents').slice(-300).reverse(),slackConnection:all('slackConnection')[0]||null,driverLinkChecks:planDriverLinks(active(),reconciliation.currentDrivers()),insuranceComparison:reconciliation.insuranceReport(),token,vehicles:active().map(v=>({...v,assetType:assetTypeOf(v),samsaraExempt:assetTypeOf(v)==='Trailer'||v.samsaraExemption?.active===true,samsaraExemptionMode:assetTypeOf(v)==='Trailer'?'Trailer':v.samsaraExemption?.active===true?'Manual':'None'})),drivers:reconciliation.currentDrivers().map(driverWithFlags),archivedDrivers:all('drivers').filter(d=>d.archived).map(driverWithFlags),driverEvidence:all('driverEvidence'),assignmentEvidence:all('assignmentEvidence'),sourceTypes:reconciliation.sourceTypes,uploads:all('uploads').map(u=>({id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,acceptedAt:u.acceptedAt,status:u.status,storageAvailable:!!u.storagePath})),initialCCAvailable:false,sources:all('sources'),evidence:all('evidence'),issues:all('issues'),documents:all('documents').map(({base64,...d})=>d),audit:state.audit.slice(-300).reverse()});return;}
    const slackReview=path.match(/^\/api\/slack-events\/([^/]+)\/review$/);
    if(slackReview&&method==='POST'){
     const item=get('slackEvents',slackReview[1]);requireThat(item.status.startsWith('Needs'),'This notice is already resolved.',409);
@@ -254,6 +257,7 @@ export async function handleFleet(state,path,method,b){
    if(vm){const old=get('vehicles',vm[1]);requireThat(!old.mergedInto,'This record was merged.',409);version(old,b||{});
     if(method==='PUT'&&!vm[2]){const v=clean(b,old);if(String(v.unitNumber)!==String(old.unitNumber))uniqueUnit(v);tx(()=>{put('vehicles',v);syncPool();if(b.assignmentDriverId!==undefined)assignDriver(v.id,b.assignmentDriverId,b);audit('Edit',v,b.note||'Master record updated; verification reset.',old);});linkDrivers();send(res,get('vehicles',v.id));return;}
     if(method==='POST'&&vm[2]==='samsara-exemption'){
+     requireThat(assetTypeOf(old)!=='Trailer','Trailers are automatically Samsara exempt. Change the asset type to Vehicle if the classification needs correction.',409);
      requireThat(typeof b.active==='boolean','Choose add or remove exemption.');
      requireThat(typeof b.comment==='string'&&b.comment.trim().length>=3&&b.comment.length<=5000,'A reason is required (3–5,000 characters).');
      requireThat((old.samsaraExemption?.active===true)!==b.active,'Exemption status already changed. Reopen the vehicle.',409);
