@@ -303,3 +303,15 @@ td .badge.samsara-exempt-badge{
  color:#30200b!important;
  font-weight:800;
 }
+
+/* Multiple-driver warnings are interactive and open the exact vehicle report. */
+button.badge.multiple-driver-report{cursor:pointer;border:1px solid #ba914c;padding:4px 7px;vertical-align:middle}
+button.badge.multiple-driver-report:hover,button.badge.multiple-driver-report:focus-visible{background:#714006;border-color:#efd08e;box-shadow:0 0 6px #e3b85d80}
+.multiple-report-summary{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px}
+.multiple-report-summary h3{margin:0 0 6px}
+.multiple-report-summary p{margin:0}
+.multiple-report-summary>div:last-child{background:#17364c;border:1px solid #2b5871;padding:10px 14px;border-radius:7px}
+.multiple-report-summary>div:last-child strong{display:block;color:#fff;margin-top:5px}
+.multiple-driver-table{margin-top:15px}
+.multiple-driver-table table{min-width:680px}
+.multiple-driver-table td small{display:block;margin-top:4px}
