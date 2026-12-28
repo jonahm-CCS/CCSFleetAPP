@@ -5,3 +5,7 @@
 .supply-delivery-warning{padding:10px 12px;margin:8px 0 10px;border:1px solid #e8c984;background:#fff5d9;color:#684700;border-radius:7px;font-size:13px;line-height:1.45}.supply-delivery-line input:disabled{opacity:.5;cursor:not-allowed}
 
 .supply-receipt-item{display:grid;gap:5px;padding:13px 15px;border:1px solid #35637e;border-radius:8px;background:#18394e;color:#e8faff}.supply-receipt-item span,.supply-receipt-total span{font-size:11px;font-weight:700;letter-spacing:.045em;text-transform:uppercase}.supply-receipt-item strong{font-size:17px;color:#fff}.supply-receipt-item small,.supply-receipt-total small{font-size:12px;color:#b2d2e4}.supply-receipt-total{display:grid;gap:6px;padding:13px 15px;background:#14384c;border:1px solid #2d6784;border-radius:8px;color:#d5f3ff}.supply-receipt-total strong{font-size:25px;line-height:1.15;color:#fff;font-variant-numeric:tabular-nums}
+
+.supply-export-caption{padding:0 20px 12px;margin:0;color:#52697d;font-size:12px}
+.supply-filters .search-picker{min-width:180px;flex:1 1 180px}
+.supply-filters>input[type=search]{flex:2 1 240px}

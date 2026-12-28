@@ -30,8 +30,10 @@ device records, passwords, or warehouse data in the public static repository.
   deduct stock. The delivery record is appended in the same revision-checked save.
   The form remains accessible with zero stock, but cannot record a completed
   delivery until some supplies are available.
-- Deliveries can be searched, filtered by region, opened, and exported to CSV.
+- Inventory CSV exports are available at all-regions, selected-region, and individual location levels, including expected placeholders and recorded value.
+- Delivery history can be searched, filtered by source region and source warehouse/office, opened, and exported to CSV using the matching filters. CCS transfers are counted once against their source. Neither CSV contains protected warehouse access notes.
   Receipts and stock counts remain visible under Stock activity.
+- Overview includes private aggregate device and supply metrics, loaded after the same company password is entered. Dashboard summaries are cleared when leaving Overview or after 15 minutes; individual registers still lock independently. The overview does not store credentials or full records.
 - Opening balances should be physically verified. An expected placeholder has no verified
   inventory; do not treat it as a confirmed zero-stock item.
 

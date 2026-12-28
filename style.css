@@ -337,3 +337,34 @@ aside .workspace strong{font-size:18px;line-height:1.25}
 .search-picker-open .search-picker-toggle{background:#1c4b65}
 .search-picker .search-picker-input:focus-visible{outline:2px solid #4bc7ed;outline-offset:1px}
 .search-picker .search-picker-options{border-color:#5587a1}
+
+/* Company-wide overview: separate the asset registers from fleet compliance. */
+.asset-overview-top{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:20px 0}
+.asset-overview-top .overview-metric{padding:20px;min-height:134px}
+.asset-overview-top .overview-metric>span:first-child{padding-right:20px}
+.asset-overview-top .overview-metric strong{font-size:clamp(26px,2.5vw,38px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.asset-secure-panel{margin-bottom:24px}
+.asset-secure-panel .card-head,.asset-detail-heading{align-items:center;flex-wrap:wrap;gap:12px}
+.asset-private-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:18px}
+.asset-detail{min-width:0;border:1px solid #cbdce6;border-radius:10px;background:#f5f9fc;padding:16px}
+.asset-detail-heading{display:flex;justify-content:space-between;margin-bottom:14px}
+.asset-detail-heading h3,.asset-region-breakdown h3{font-size:17px;color:#153c52;margin:0}
+.asset-detail-heading p{font-size:12px;margin:4px 0 0;color:#52697d}
+.asset-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:8px}
+.asset-detail-cell{display:flex;flex-direction:column;gap:8px;padding:12px 10px;border:1px solid #d6e3ea;background:#fff;border-radius:7px;min-width:0}
+.asset-detail-cell span{font-size:12px;color:#486070;line-height:1.4;font-weight:600}
+.asset-detail-cell strong{color:#0c5476;font-size:24px;line-height:1.15;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.asset-detail-cell.asset-positive strong{color:#13774c}
+.asset-detail-cell.asset-warning strong{color:#a05209}
+.asset-protected-empty{padding:18px 12px;border:1px dashed #b6c8d4;border-radius:7px;background:#fff;color:#52697d}
+.asset-protected-empty strong{color:#173e55;font-size:19px}
+.asset-protected-empty p{margin:6px 0 0;font-size:12px}
+.asset-region-breakdown{padding:0 18px 5px}
+.asset-region-breakdown h3{padding:4px 0 12px}
+.asset-region-breakdown .table-wrap{border:1px solid #d6e3ea;border-radius:7px}
+.asset-region-breakdown .overview-footnote{padding:10px 0 5px}
+.asset-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:28px 0 8px;color:#e5f5ff}
+.asset-section-heading h2{margin:0;font-size:21px}
+.asset-section-heading span{color:#b0ccdf;font-size:12px}
+@media(max-width:1100px){.asset-overview-top{grid-template-columns:repeat(2,minmax(0,1fr))}.asset-private-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.asset-overview-top{gap:9px}.asset-overview-top .overview-metric{padding:14px;min-height:114px}.asset-overview-top .overview-arrow{top:12px;right:12px}.asset-overview-top .overview-metric strong{font-size:25px}.asset-private-grid{padding:12px}.asset-detail{padding:12px}.asset-detail-cell strong{font-size:21px}.asset-region-breakdown{padding:0 12px 5px}}

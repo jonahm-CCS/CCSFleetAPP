@@ -37,18 +37,37 @@ export function supplySummary(state,warehouses=state.warehouses){
  const ids=new Set(warehouses.map(w=>w.id)),items=state.items.filter(i=>ids.has(i.warehouseId));
  return {warehouses:warehouses.filter(w=>w.kind==='Warehouse').length,locations:warehouses.length,items:items.length,units:sum(items,i=>i.quantity),value:sum(items,stockValue),low:items.filter(isLow).length,unverified:items.filter(i=>!i.verified).length,expected:items.filter(i=>i.placeholder).length,stocked:new Set(items.filter(i=>!i.placeholder).map(i=>i.warehouseId)).size};
 }
+export function supplyScope(state,{regionId='',warehouseId=''}={}){
+ return state.warehouses.filter(w=>(!regionId||w.regionId===regionId)&&(!warehouseId||w.id===warehouseId));
+}
+export function supplyInventoryRows(state,scope={}){
+ const warehouses=new Map(supplyScope(state,scope).map(w=>[w.id,w]));
+ return state.items.filter(i=>warehouses.has(i.warehouseId)).map(i=>{
+  const w=warehouses.get(i.warehouseId),r=state.regions.find(r=>r.id===w.regionId);
+  return {item:i,warehouse:w,region:r};
+ }).sort((a,b)=>(a.region?.name||'').localeCompare(b.region?.name||'',undefined,{numeric:true})||a.warehouse.name.localeCompare(b.warehouse.name)||itemLabel(a.item).localeCompare(itemLabel(b.item),undefined,{numeric:true}));
+}
+export function supplyHistoryRows(state,{regionId='',warehouseId='',search='',deliveries=true}={}){
+ const q=lower(search).trim();
+ return state.movements.filter(m=>(deliveries?m.kind==='Delivery':m.kind!=='Delivery')&&(!regionId||m.regionId===regionId)&&(!warehouseId||m.warehouseId===warehouseId)&&(!q||lower([m.destinationName,m.property,m.destinationType,m.address,m.recipient,m.contactPhone,m.warehouseName,m.actor,m.date,...m.lines.map(itemLabel)].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt));
+}
+function csvText(headers,rows){return '\uFEFF'+[headers,...rows].map(row=>row.map(csvCell).join(',')).join('\r\n')}
+export function supplyInventoryCsv(state,scope={}){
+ const headers=['Region','Warehouse / office','Location type','Supply','Variant','Quantity on hand','Expected unit cost','On-hand value','Low-stock threshold','Stock status','Verified','Category scope','Last updated','Location ID','Item ID'];
+ return csvText(headers,supplyInventoryRows(state,scope).map(({item:i,warehouse:w,region:r})=>[r?.name||'',w.name,w.kind,i.name,i.variant,i.quantity,(i.unitCostCents/100).toFixed(2),(stockValue(i)/100).toFixed(2),i.lowStock,i.placeholder?'Expected / not counted':i.quantity===0?'Out of stock':isLow(i)?'Low stock':'In stock',i.verified?'Yes':'No',i.categoryId?'Standard':'Location',i.updatedAt,w.id,i.id]));
+}
 function csvCell(value){let s=String(value??'');if(/^\s*[=+@-]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}
 export function supplyDeliveryCsv(deliveries,regions){
  const headers=['Delivery ID','Date','Source region','Source warehouse / office','Destination type','Destination name','Delivery address / handoff location','Receiving contact','Contact phone','Delivered by','Supply','Variant','Quantity','Unit cost','Line value','Notes'];
  return '\uFEFF'+[headers.map(csvCell).join(','),...deliveries.flatMap(d=>d.lines.map(l=>[d.id,d.date,regions.find(r=>r.id===d.regionId)?.name||'',d.warehouseName,d.destinationType||'Property',d.destinationName||d.property,d.address,d.recipient||'',d.contactPhone||'',d.actor,l.name,l.variant,l.quantity,(l.unitCostCents/100).toFixed(2),(lineValue(l)/100).toFixed(2),d.note].map(csvCell).join(',')))].join('\r\n');
 }
 export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoint}){
- let session=null,revision=0,state=null,tab='inventory',regionId='',warehouseId='',search='',ledgerRegion='',timer,generation=0;
+ let session=null,revision=0,state=null,tab='inventory',regionId='',warehouseId='',search='',ledgerRegion='',ledgerWarehouse='',timer,generation=0;
  const region=()=>state.regions.find(r=>r.id===regionId);
  const warehouse=()=>state.warehouses.find(w=>w.id===warehouseId);
  const itemsFor=id=>state.items.filter(i=>i.warehouseId===id).sort((a,b)=>itemLabel(a).localeCompare(itemLabel(b),undefined,{numeric:true,sensitivity:'base'}));
  function lock(){
-  ++generation;clearTimeout(timer);session=null;state=null;revision=0;tab='inventory';regionId='';warehouseId='';search='';ledgerRegion='';
+  ++generation;clearTimeout(timer);session=null;state=null;revision=0;tab='inventory';regionId='';warehouseId='';search='';ledgerRegion='';ledgerWarehouse='';
   if(small.querySelector('[data-supply-dialog]')){small.close();small.replaceChildren()}
  }
  function resetTimer(){clearTimeout(timer);timer=setTimeout(()=>{lock();render()},15*60*1000)}
@@ -70,14 +89,14 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
  function sectionTabs(){return `<div class="supply-tabbar" role="group" aria-label="Company supplies navigation">${[['inventory','Warehouses'],['deliveries','Deliveries'],['activity','Stock activity']].map(([id,label])=>button(label,'tab',id,false,`aria-pressed="${tab===id}"`)).join('')}<div class="supply-spacer"></div>${button('↻ Refresh','refresh')}${button('Lock','lock')}</div>`}
  function stockCaption(s){return s.items?`${number(s.units)} units · ${money(s.value)} recorded`:'No inventory recorded'}
  function regionCards(){
-  return `<section class="card supply-card"><div class="card-head"><div><h2>Regions</h2><p>Select a region to view its warehouses and office locations.</p></div>${button('+ Add region','region-new','',true)}</div><div class="supply-region-grid">${state.regions.map(r=>{
+  return `<section class="card supply-card"><div class="card-head"><div><h2>Regions</h2><p>Select a region to view its warehouses and office locations.</p></div><div class="supply-actions">${button('Export all inventory CSV ↓','export-inventory')}${button('+ Add region','region-new','',true)}</div></div><div class="supply-region-grid">${state.regions.map(r=>{
    const locations=state.warehouses.filter(w=>w.regionId===r.id),s=supplySummary(state,locations);
    return `<button class="supply-region" data-supply-action="region" data-supply-id="${esc(r.id)}"><span class="supply-region-top"><span class="supply-folder">▰</span></span><h3>${esc(r.name)}</h3><span>${s.warehouses} warehouses${s.locations>s.warehouses?' · '+(s.locations-s.warehouses)+' office':''}</span><strong>${stockCaption(s)}</strong><span class="supply-link">View locations →</span></button>`;
   }).join('')||'<div class="empty">Add a region to get started.</div>'}</div></section>`;
  }
  function locationCards(){
   const r=region(),locations=state.warehouses.filter(w=>w.regionId===r.id);
-  return `<section class="card supply-card"><div class="card-head"><div><h2>${esc(r.name)}</h2><p>${locations.length} locations</p></div>${button('+ Add location','warehouse-new',r.id,true)}</div><div class="supply-location-grid">${locations.map(w=>{
+  return `<section class="card supply-card"><div class="card-head"><div><h2>${esc(r.name)}</h2><p>${locations.length} locations</p></div><div class="supply-actions">${button('Export region inventory CSV ↓','export-inventory')}${button('+ Add location','warehouse-new',r.id,true)}</div></div><div class="supply-location-grid">${locations.map(w=>{
    const s=supplySummary(state,[w]);
    return `<button class="supply-location" data-supply-action="warehouse" data-supply-id="${esc(w.id)}"><div class="supply-location-type"><span class="supply-folder">${w.kind==='Office'?'▤':'▦'}</span><span>${esc(w.kind)}</span>${s.low?`<span class="supply-alert">${s.low} low stock</span>`:''}</div><h3>${esc(w.name)}</h3><p>${esc(w.address||'Address not recorded')}</p><div class="supply-location-stock"><strong>${s.items?number(s.units):'—'}</strong><span>${s.items?number(s.items)+' item types · '+money(s.value):'No inventory recorded'}</span></div><span class="supply-link">Open location →</span></button>`;
   }).join('')||'<div class="empty">No locations in this region yet.</div>'}</div></section>`;
@@ -85,23 +104,23 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
  function warehouseView(){
   const w=warehouse(),items=itemsFor(w.id),s=supplySummary(state,[w]);
   const details=`<section class="card supply-card"><div class="card-head"><div><h2>${esc(w.name)}</h2><p>${esc(region().name)} · ${esc(w.kind)}</p></div>${button('Edit location','warehouse-edit',w.id)}</div><div class="supply-info-grid"><div class="supply-info"><span>Location name</span><strong>${esc(w.name)}</strong></div><div class="supply-info"><span>Address</span><strong>${esc(w.address||'Not recorded')}</strong></div><div class="supply-info"><span>Phone numbers</span><strong>${esc(w.phones||'Not recorded')}</strong></div><div class="supply-info"><span>Access information</span><strong id="supply-access-text">${w.access?'Protected · hidden':'Not recorded'}</strong>${w.access?button('Reveal access info','reveal-access',w.id):''}</div></div></section>`;
-  return details+`<section class="card supply-card"><div class="card-head"><div><h2>${w.kind==='Office'?'Office supplies':'Warehouse inventory'}</h2><p>${items.length} supply categories · ${stockCaption(s)}${s.expected?' · '+s.expected+' expected / not counted':''}</p></div><div class="supply-actions">${button('+ Add supplies','receive',w.id,true)}${button('Record delivery','deliver',w.id,true)}</div></div>${s.unverified?`<div class="supply-notice">Expected categories start at 0 until supplies are received or a physical count is recorded. Unverified quantities should be confirmed before reconciliation.</div>`:''}<div class="table-wrap"><table class="supply-inventory-table"><thead><tr><th>Supply category / variant</th><th>On hand</th><th>Expected unit cost</th><th>On-hand value</th><th>Stock status</th><th>Actions</th></tr></thead><tbody>${items.map(i=>`<tr><td><b>${esc(i.name)}</b>${i.variant?`<small>${esc(i.variant)}</small>`:''}</td><td><strong>${number(i.quantity)}</strong></td><td>${money(i.unitCostCents)}</td><td>${money(stockValue(i))}</td><td><span class="supply-status ${i.placeholder?'supply-status-expected':isLow(i)?'supply-status-low':''}">${i.placeholder?'Expected / not counted':i.quantity===0?'Out of stock':isLow(i)?'Low stock':'In stock'}</span>${i.categoryId?'<small>Standard category</small>':'<small>Location category</small>'}${!i.verified&&!i.placeholder?'<small>Balance unverified</small>':''}</td><td><div class="supply-row-actions">${button('Add stock','receive-item',i.id)}${button('Count / edit','count',i.id)}</div></td></tr>`).join('')||'<tr><td colspan="6" class="empty">No supply categories recorded. Use Add supplies to create an expected supply.</td></tr>'}</tbody></table></div></section>`;
+  return details+`<section class="card supply-card"><div class="card-head"><div><h2>${w.kind==='Office'?'Office supplies':'Warehouse inventory'}</h2><p>${items.length} supply categories · ${stockCaption(s)}${s.expected?' · '+s.expected+' expected / not counted':''}</p></div><div class="supply-actions">${button('Export location inventory CSV ↓','export-inventory')}${button('+ Add supplies','receive',w.id,true)}${button('Record delivery','deliver',w.id,true)}</div></div>${s.unverified?`<div class="supply-notice">Expected categories start at 0 until supplies are received or a physical count is recorded. Unverified quantities should be confirmed before reconciliation.</div>`:''}<div class="table-wrap"><table class="supply-inventory-table"><thead><tr><th>Supply category / variant</th><th>On hand</th><th>Expected unit cost</th><th>On-hand value</th><th>Stock status</th><th>Actions</th></tr></thead><tbody>${items.map(i=>`<tr><td><b>${esc(i.name)}</b>${i.variant?`<small>${esc(i.variant)}</small>`:''}</td><td><strong>${number(i.quantity)}</strong></td><td>${money(i.unitCostCents)}</td><td>${money(stockValue(i))}</td><td><span class="supply-status ${i.placeholder?'supply-status-expected':isLow(i)?'supply-status-low':''}">${i.placeholder?'Expected / not counted':i.quantity===0?'Out of stock':isLow(i)?'Low stock':'In stock'}</span>${i.categoryId?'<small>Standard category</small>':'<small>Location category</small>'}${!i.verified&&!i.placeholder?'<small>Balance unverified</small>':''}</td><td><div class="supply-row-actions">${button('Add stock','receive-item',i.id)}${button('Count / edit','count',i.id)}</div></td></tr>`).join('')||'<tr><td colspan="6" class="empty">No supply categories recorded. Use Add supplies to create an expected supply.</td></tr>'}</tbody></table></div></section>`;
  }
  function breadcrumbs(){return `<div class="supply-breadcrumb">${button('All regions','home')}${regionId?`<span>/</span>${button(esc(region().name),'region',regionId)}`:''}${warehouseId?`<span>/</span><strong>${esc(warehouse().name)}</strong>`:''}</div>`}
- function ledgerRows(){
-  const q=lower(search).trim();
-  return state.movements.filter(m=>(tab==='deliveries'?m.kind==='Delivery':m.kind!=='Delivery')&&(!ledgerRegion||m.regionId===ledgerRegion)&&(!q||lower([m.destinationName,m.property,m.destinationType,m.address,m.recipient,m.contactPhone,m.warehouseName,m.actor,m.date,...m.lines.map(itemLabel)].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt));
- }
+ function ledgerRows(){return supplyHistoryRows(state,{regionId:ledgerRegion,warehouseId:ledgerWarehouse,search,deliveries:tab==='deliveries'})}
+ function ledgerLocations(){return state.warehouses.filter(w=>!ledgerRegion||w.regionId===ledgerRegion)}
+ function scopeName(r,w){return state.warehouses.find(x=>x.id===w)?.name||state.regions.find(x=>x.id===r)?.name||'All regions'}
+ function scopeFile(r,w){return scopeName(r,w).replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'').toLowerCase()||'all-regions'}
  function ledgerTable(){
   const list=ledgerRows(),deliveries=tab==='deliveries';
   return `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Source location</th><th>${deliveries?'Destination / recipient':'Movement'}</th><th>Items</th><th>Quantity</th><th>Recorded by</th><th></th></tr></thead><tbody>${list.map(m=>`<tr><td>${dateText(m.date)}</td><td><b>${esc(m.warehouseName)}</b><small>${esc(state.regions.find(r=>r.id===m.regionId)?.name||'')}</small></td><td><b>${esc(deliveries?(m.destinationName||m.property):m.kind)}</b>${deliveries?`<small>${esc(m.destinationType==='CCS location'?'CCS stock transfer':m.destinationType||'Property')} · ${esc(m.address)}</small>${m.recipient?`<small>Received by: ${esc(m.recipient)}</small>`:''}`:''}</td><td>${m.lines.length} item${m.lines.length===1?'':'s'}</td><td>${number(sum(m.lines,l=>l.quantity))}</td><td>${esc(m.actor)}</td><td>${button('View','movement',m.id)}</td></tr>`).join('')||'<tr><td colspan="7" class="empty">No matching records yet.</td></tr>'}</tbody></table></div>`;
  }
  function ledger(){
-  return `<section class="card supply-card"><div class="card-head"><div><h2>${tab==='deliveries'?'Delivery history':'Stock activity'}</h2><p>${tab==='deliveries'?'Completed property deliveries, transfers, and handoffs, with origin, destination, recipient and quantities.':'Receipts and physical stock counts.'}</p></div>${tab==='deliveries'?button('Download CSV','export'):''}</div><div class="supply-filters"><input type="search" id="supply-search" value="${esc(search)}" placeholder="Search source, destination, item or person…" aria-label="Search history"><select id="supply-region-filter" aria-label="Filter by region"><option value="">All regions</option>${state.regions.map(r=>`<option value="${esc(r.id)}" ${r.id===ledgerRegion?'selected':''}>${esc(r.name)}</option>`).join('')}</select></div><div id="supply-ledger">${ledgerTable()}</div></section>`;
+  return `<section class="card supply-card"><div class="card-head"><div><h2>${tab==='deliveries'?'Delivery history':'Stock activity'}</h2><p>${tab==='deliveries'?'Completed property deliveries, transfers, and handoffs, with origin, destination, recipient and quantities.':'Receipts and physical stock counts.'}</p></div>${tab==='deliveries'?button('Export delivery CSV ↓','export'):''}</div><div class="supply-filters"><input type="search" id="supply-search" value="${esc(search)}" placeholder="Search source, destination, item or person…" aria-label="Search history"><select id="supply-region-filter" aria-label="Filter by source region"><option value="">All regions</option>${state.regions.map(r=>`<option value="${esc(r.id)}" ${r.id===ledgerRegion?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="supply-warehouse-filter" aria-label="Filter by source location"><option value="">All source locations</option>${ledgerLocations().map(w=>`<option value="${esc(w.id)}" ${w.id===ledgerWarehouse?'selected':''}>${esc(w.name)}${ledgerRegion?'':' · '+esc(state.regions.find(r=>r.id===w.regionId)?.name||'')}</option>`).join('')}</select></div><p class="supply-export-caption">History and CSV follow the source region, source location and search filters.</p><div id="supply-ledger">${ledgerTable()}</div></section>`;
  }
  function page(){
   if(!session)return `<section class="card supply-card"><div class="card-head"><div><h2>Unlock company supplies</h2><p>Warehouse locations, delivery records and protected access information are shared privately.</p></div></div><form id="supply-unlock" class="stack supply-unlock"><label>Company password<input type="password" autocomplete="off" required placeholder="Enter company password"></label><button class="primary">Unlock supplies</button><div class="muted">Uses the existing Company Devices password. Locks after 15 minutes of inactivity or when you leave this tab.</div></form></section>`;
-  if(regionId&&!region()){regionId='';warehouseId=''}if(warehouseId&&!warehouse())warehouseId='';
+  if(regionId&&!region()){regionId='';warehouseId=''}if(warehouseId&&!warehouse())warehouseId='';if(ledgerWarehouse&&!ledgerLocations().some(w=>w.id===ledgerWarehouse))ledgerWarehouse='';
   return `<div class="supply-workspace">${metrics()}${sectionTabs()}${tab==='inventory'?breadcrumbs()+(warehouseId?warehouseView():regionId?locationCards():regionCards()):ledger()}</div>`;
  }
  function field(label,name,value='',extra=''){return `<label>${label}<input name="${name}" value="${esc(value)}" ${extra}></label>`}
@@ -187,11 +206,19 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
  function movementDetails(m){
   showSmall(m.kind==='Delivery'?'Delivery details':'Stock activity details',`<div data-supply-dialog class="stack"><div class="supply-info-grid"><div class="supply-info"><span>Source location</span><strong>${esc(m.warehouseName)}</strong></div><div class="supply-info"><span>Date</span><strong>${dateText(m.date)}</strong></div><div class="supply-info"><span>Recorded by</span><strong>${esc(m.actor)}</strong></div>${m.kind==='Delivery'?`<div class="supply-info"><span>Destination type</span><strong>${esc(m.destinationType==='CCS location'?'CCS stock transfer':m.destinationType||'Property')}</strong></div><div class="supply-info"><span>Destination</span><strong>${esc(m.destinationName||m.property)}</strong></div><div class="supply-info"><span>Delivery address / handoff</span><strong>${esc(m.address)}</strong></div><div class="supply-info"><span>Receiving person</span><strong>${esc(m.recipient||'Not recorded')}</strong></div><div class="supply-info"><span>Contact phone</span><strong>${esc(m.contactPhone||'Not recorded')}</strong></div>`:''}</div><div class="table-wrap"><table><thead><tr><th>Supply</th><th>Quantity</th><th>Unit cost</th><th>Line value</th></tr></thead><tbody>${m.lines.map(l=>`<tr><td>${esc(itemLabel(l))}</td><td>${number(l.quantity)}${l.previousQuantity!==undefined?`<small>${number(l.previousQuantity)} → ${number(l.newQuantity)}</small>`:''}</td><td>${money(l.unitCostCents)}</td><td>${money(lineValue(l))}</td></tr>`).join('')}</tbody></table></div>${m.kind==='Receipt'?`<div class="supply-receipt-total"><span>Receipt total</span><strong>${money(sum(m.lines,lineValue))}</strong></div>`:''}${m.note?`<div class="supply-info"><span>Notes</span><strong>${esc(m.note)}</strong></div>`:''}<button type="button" data-supply-cancel>Close</button></div>`);
  }
+ function downloadCsv(csv,name){
+  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));
+  const a=document.createElement('a');a.href=url;a.download=name+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
  function exportLedger(){
   const list=ledgerRows();
-  const url=URL.createObjectURL(new Blob([supplyDeliveryCsv(list,state.regions)],{type:'text/csv;charset=utf-8;'}));
-  const a=document.createElement('a');a.href=url;a.download='CCS-supply-deliveries.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  downloadCsv(supplyDeliveryCsv(list,state.regions),'CCS-supply-deliveries-'+scopeFile(ledgerRegion,ledgerWarehouse)+'-'+today());
   toast('Exported '+list.length+' matching deliveries.');
+ }
+ function exportInventory(){
+  const scope={regionId,warehouseId},rows=supplyInventoryRows(state,scope);
+  downloadCsv(supplyInventoryCsv(state,scope),'CCS-supply-inventory-'+scopeFile(regionId,warehouseId)+'-'+today());
+  toast('Exported '+rows.length+' inventory line items.');
  }
  async function refreshSupplies(){const current=session;const next=await request(current);if(current===session){assign(next);render();toast('Supplies refreshed.')} }
  function updateLedger(){const element=content.querySelector('#supply-ledger');if(element)element.innerHTML=ledgerTable()}
@@ -203,14 +230,14 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
   finally{submit.disabled=false;input.value=''}
  });
  content.addEventListener('input',e=>{if(!session)return;if(e.target.id==='supply-search'){resetTimer();search=e.target.value;updateLedger()}});
- content.addEventListener('change',e=>{if(session&&e.target.id==='supply-region-filter'){resetTimer();ledgerRegion=e.target.value;updateLedger()}});
+ content.addEventListener('change',e=>{if(!session)return;if(e.target.id==='supply-region-filter'){resetTimer();ledgerRegion=e.target.value;ledgerWarehouse='';render()}else if(e.target.id==='supply-warehouse-filter'){resetTimer();ledgerWarehouse=e.target.value;updateLedger()}});
  content.addEventListener('click',async e=>{
   if(!session)return;
   const b=e.target.closest('[data-supply-action]');if(!b)return;resetTimer();
   const action=b.dataset.supplyAction,id=b.dataset.supplyId;
   try{
    if(action==='lock'){lock();render()}
-   else if(action==='tab'){tab=id;search='';ledgerRegion='';render()}
+   else if(action==='tab'){tab=id;search='';ledgerRegion=id==='inventory'?'':regionId;ledgerWarehouse=id==='inventory'?'':warehouseId;render()}
    else if(action==='home'){regionId='';warehouseId='';render()}
    else if(action==='region'){regionId=id;warehouseId='';render()}
    else if(action==='warehouse'){warehouseId=id;regionId=warehouse().regionId;render()}
@@ -224,6 +251,7 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
    else if(action==='deliver')deliverForm(state.warehouses.find(w=>w.id===id));
    else if(action==='movement')movementDetails(state.movements.find(m=>m.id===id));
    else if(action==='export')exportLedger();
+   else if(action==='export-inventory')exportInventory();
    else if(action==='reveal-access'){
     const text=content.querySelector('#supply-access-text'),current=session;
     if(b.textContent==='Hide access info'){text.textContent='Protected · hidden';b.textContent='Reveal access info'}

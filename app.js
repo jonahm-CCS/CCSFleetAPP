@@ -1,6 +1,8 @@
 import {ArchiveQueue} from './archive-queue.js?v=1';
-import {deviceRegistry} from './company-devices.js?v=sort-export-1';
-import {supplyRegistry} from './company-supplies.js?v=5';
+import {deviceRegistry,unlock as unlockDevices} from './company-devices.js?v=sort-export-1';
+import {supplyRegistry,supplyAccess} from './company-supplies.js?v=6';
+import {loadOverviewSummaries,protectedAssetCards} from './asset-overview.js?v=1';
+let secureOverview=null,overviewGeneration=0,overviewTimer;
 import {inspectionContext,completedWithinDays} from './inspection-view.js?v=inspection-reminders-20261211';
 let inspectionStatus='Needed',inspectionSearch='',inspectionDays=30,inspectionReminderDraft=null;
 import {multipleDriverVehicles} from './supabase/functions/fleet-api/driver-links.mjs';
@@ -124,7 +126,30 @@ async function archiveQueueTick(){await archiveQueue.tick();if(archiveRefreshNee
 async function refresh(){data=await api('/api/bootstrap');data.drivers=data.drivers||[];data.driverEvidence=data.driverEvidence||[];data.uploads=data.uploads||[];assetValues=buildAssetValues(data.vehicles,data.evidence,data.sources);render();}
 let recordedCrashesOnly=false;
 function nav(p){if(p!==page)recordedCrashesOnly=false;registryAssetScope='vehicles';page=p;safetyFilter='';driverArea='';driverCheckFilter='';search='';filter='all';stateFilter='';ownershipFilter='';driverFilter='';sectionFilter='';duplicateField='';duplicateValue='';index=0;location.hash=p;render();}
+function lockOverview(){++overviewGeneration;clearTimeout(overviewTimer);secureOverview=null;if(small.querySelector('#overview-unlock-form')){if(small.open)small.close();small.replaceChildren()}}
+function openOverviewUnlock(){
+ showSmall('Unlock asset overview',`<form id="overview-unlock-form" class="stack" autocomplete="off"><p>Enter the Company Devices / Supplies password to load private inventory totals. Individual records remain protected in their registries.</p><label>Company password<input type="password" autocomplete="off" required></label><div class="error" role="alert"></div><button type="submit" class="primary">Load device &amp; supply totals</button></form>`);
+}
+async function overviewRequest(endpoint,proof){
+ const r=await fetch(API_BASE.replace('fleet-api',endpoint),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proof})});
+ if(!r.ok)throw Error('Protected inventory could not be loaded.');return r.json();
+}
+small.addEventListener('submit',async event=>{
+ const f=event.target;if(f.id!=='overview-unlock-form')return;event.preventDefault();event.stopPropagation();
+ const attempt=++overviewGeneration,button=f.querySelector('button'),input=f.querySelector('input'),password=input.value;
+ button.disabled=true;f.querySelector('.error').textContent='Loading current inventory…';input.value='';
+ try{
+  const snapshot=await loadOverviewSummaries({
+   loadDevices:async()=>{const {records}=await unlockDevices(password,body=>overviewRequest('company-devices',body.proof));return records},
+   loadSupplies:async()=>{const {proof}=await supplyAccess(password);const r=await overviewRequest('company-supplies',proof);if(!r.payload)throw Error('Invalid response');return r.payload}
+  });
+  if(attempt!==overviewGeneration||page!=='overview'||!small.open||!f.isConnected)return;
+  if(!snapshot.devices&&!snapshot.supplies){f.querySelector('.error').textContent='Could not load either registry. Check the company password or connection, then retry.';return}
+  secureOverview=snapshot;small.close();clearTimeout(overviewTimer);overviewTimer=setTimeout(()=>{lockOverview();render()},15*60*1000);render();
+ }finally{button.disabled=false}
+});
 function render(){
+ if(page!=='overview')lockOverview();
  if(page!=='devices')devices.lock();
  if(page!=='supplies')supplies.lock();
  const renderNavButton=([p,i,n])=>`<button data-nav="${p}" class="${p===page?'active':''}" ${p===page?'aria-current="page"':''}><span class="nav-icon">${i}</span>${n}</button>`;
@@ -133,17 +158,26 @@ function render(){
 function stat(name,n,note,icon,action,amber=false){return `<button class="stat ${amber?'amber':''}" data-stat="${action}"><span class="stat-icon">${icon}</span><span class="stat-label">${name}</span><strong>${n}</strong><small>${note}</small></button>`;}
 function overview(){
  const fleet=data.vehicles.filter(v=>!v.mergedInto&&v.operationalState!=='Disposed'),total=fleet.length,verified=fleet.filter(v=>v.verificationStatus==='Verified').length,pct=total?Math.round(verified/total*100):0;
+ const activeFleetIds=new Set(fleet.map(v=>v.id)),inspectionsNeeded=(data.inspections||[]).filter(i=>i.status==='Needed'&&activeFleetIds.has(i.vehicleId)).length;
  const totalValue=fleet.reduce((n,v)=>n+(assetValue(v).amount||0),0),missingValue=fleet.filter(v=>sourceState(v,'balance')!=='Listed').reduce((n,v)=>n+(assetValue(v).amount||0),0),estimatedCount=fleet.filter(v=>assetValue(v).estimated).length;
  const gaps=[['insurance','Vehicle insurance gaps',fleet.filter(v=>sourceState(v,'emc')!=='Listed').length],['samsara','Missing from Samsara',fleet.filter(needsSamsara).length],['asset-list','Missing from asset list',fleet.filter(v=>sourceState(v,'balance')!=='Listed').length],['no-driver','Vehicles without a driver',fleet.filter(vehicleWithoutDriver).length]];
  const metric=(title,value,note,attrs,tone='')=>`<button class="overview-metric ${tone}" ${attrs}><span>${title}</span><strong>${value}</strong><small>${note}</small><span class="overview-arrow" aria-hidden="true">↗</span></button>`;
  const bars=(items,max)=>items.map(([name,count,attrs])=>`<button class="overview-bar" ${attrs}><span>${esc(name)}</span><strong>${count}</strong><span class="overview-track"><span style="width:${max?count/max*100:0}%"></span></span></button>`).join('');
- return `<section class="hero overview-hero"><div><span class="hero-label">CCS / FLEET OPERATIONS</span><h2>The place for every CCS vehicle</h2><p>Your fleet, your people, and the next actions that keep records current.</p></div><div class="actions"><button data-nav="inventory">Vehicle register ↗</button><button data-nav="sources">Upload sources ↗</button></div></section>
- <div class="overview-metrics"><div class="asset-total-card">${metric('Total asset value',dollars(totalValue),`${estimatedCount} estimated · includes KBB where available`,'data-gap="all" data-gap-area="*"')}<button class="compact asset-export" data-export-assets="true">Export vehicles CSV ↓</button></div>${metric('Current assets',total,`${fleet.filter(v=>!isTrailer(v)).length} vehicles · ${fleet.filter(isTrailer).length} trailers`,'data-gap="all" data-gap-area="*"')}${metric('Physical checks complete',verified,`${pct}% of current vehicles verified`,'data-gap="verified" data-gap-area="*"','good')}${metric('Active crash repairs',fleet.filter(v=>v.crashRepairActive).length,'Open repair records','data-gap="crash-repair" data-gap-area="*"','warn')}${metric('Vehicles needing review',fleet.filter(v=>issues(v).length).length,'Resolve open record discrepancies','data-nav="review"','warn')}</div>
- <p class="overview-footnote">Asset values use recorded accounting costs or estimates from comparable records. Where no comparable model exists, the fleet median is used. These are historical cost estimates, not current market appraisals; disposed vehicles are excluded from dashboard totals.</p><div class="overview-layout"><section class="card"><div class="card-head"><div><h2>Close the gaps</h2><p>Select a metric to work through the matching vehicles.</p></div></div><div class="overview-gap-grid">${gaps.map(([key,title,n])=>metric(title,n,key==='asset-list'?dollars(missingValue)+' estimated / recorded cost missing from list':key==='insurance'?'⚠ High priority · insurance listing missing':key==='no-driver'?'Services pool vehicles and trailers excluded':'Latest uploaded source comparison',`data-gap="${key}" data-gap-area="*"`,n?'warn':'good')).join('')}</div></section>
+ return `<section class="hero overview-hero"><div><span class="hero-label">CCS / ASSET MANAGEMENT</span><h2>Company asset overview</h2><p>Vehicles, drivers, devices and supplies across the CCS workspace.</p></div><div class="actions"><button data-nav="sources">Upload fleet sources ↗</button></div></section>
+ <div class="asset-overview-top">
+ ${metric('Fleet assets',total,`${fleet.filter(v=>!isTrailer(v)).length} vehicles · ${fleet.filter(isTrailer).length} trailers`,'data-gap="all" data-gap-area="*"')}
+ ${metric('Active drivers',data.drivers.length,`${(data.archivedDrivers||[]).length} archived drivers`,'data-overview-driver=""')}
+ ${metric('Company devices',secureOverview?.devices?.total??'—',secureOverview?.devices?`${secureOverview.devices.active} active · ${secureOverview.devices.inactive} inactive`:secureOverview?'Unavailable · retry below':'Protected · unlock metrics below','data-nav="devices"')}
+ ${metric('Supply units',secureOverview?.supplies?secureOverview.supplies.units.toLocaleString('en-US'):'—',secureOverview?.supplies?`${secureOverview.supplies.locations} locations · ${secureOverview.supplies.regions} regions`:secureOverview?'Unavailable · retry below':'Protected · unlock metrics below','data-nav="supplies"')}
+ </div>
+ ${protectedAssetCards(secureOverview,esc)}
+ <div class="asset-section-heading"><h2>Fleet assets &amp; compliance</h2><span>Vehicle and trailer records</span></div>
+ <div class="overview-metrics"><div class="asset-total-card">${metric('Fleet asset value',dollars(totalValue),`${estimatedCount} estimated · includes KBB where available`,'data-gap="all" data-gap-area="*"')}<button class="compact asset-export" data-export-assets="true">Export vehicles CSV ↓</button></div>${metric('Vehicles missing a source',fleet.filter(withoutAssetSource).length,'No recorded lease or asset source','data-gap="no-source" data-gap-area="*"','warn')}${metric('Physical checks complete',verified,`${pct}% of current vehicles verified`,'data-gap="verified" data-gap-area="*"','good')}${metric('Active crash repairs',fleet.filter(v=>v.crashRepairActive).length,'Open repair records','data-gap="crash-repair" data-gap-area="*"','warn')}${metric('Vehicles needing review',fleet.filter(v=>issues(v).length).length,'Resolve open record discrepancies','data-nav="review"','warn')}${metric('Inspections needed',inspectionsNeeded,'Current fleet · pending inspections','data-overview-inspections="true"',inspectionsNeeded?'warn':'good')}</div>
+ <p class="overview-footnote">Fleet values use recorded accounting costs or estimates from comparable records. Supply values are shown separately; device values are not recorded here. Where no comparable model exists, the fleet median is used. These are historical cost estimates, not current market appraisals; disposed vehicles are excluded from dashboard totals.</p><div class="overview-layout"><section class="card"><div class="card-head"><div><h2>Fleet reconciliation</h2><p>Select a metric to work through the matching vehicles.</p></div></div><div class="overview-gap-grid">${gaps.map(([key,title,n])=>metric(title,n,key==='asset-list'?dollars(missingValue)+' estimated / recorded cost missing from list':key==='insurance'?'⚠ High priority · insurance listing missing':key==='no-driver'?'Services pool vehicles and trailers excluded':'Latest uploaded source comparison',`data-gap="${key}" data-gap-area="*"`,n?'warn':'good')).join('')}</div></section>
  <section class="card"><div class="card-head"><div><h2>Physical verification</h2><p>Documented checks across the current fleet</p></div></div><div class="overview-readiness"><div class="overview-ring" role="img" aria-label="${verified} of ${total} vehicles physically verified" style="--progress:${pct}%"><div><strong>${pct}%</strong><span>verified</span></div></div><div><h3>${verified} of ${total} complete</h3><p>${total-verified} vehicles still need completed checks.</p><button data-gap="verified" data-gap-area="*">View verified vehicles ↗</button></div></div><p class="overview-footnote">Verification describes recorded checks; it does not establish current deployability.</p></section></div>
  <div class="grid-two"><section class="card"><div class="card-head"><div><h2>Fleet by company section</h2><p>Click a bar to open that section’s vehicle register.</p></div></div><div class="overview-chart">${bars(['Services','Valet','Sales','Not recorded'].map(section=>[section,fleet.filter(v=>(v.section||'Not recorded')===section).length,`data-gap="all" data-gap-area="${section}"`]),total)}</div></section>
- <section class="card"><div class="card-head"><div><h2>Driver follow-up</h2><p>${data.drivers.length} active drivers · select a group to review</p></div><button data-nav="drivers">Driver Register ↗</button></div><div class="overview-chart">${bars([['Without assigned vehicle',driverMetricRows('unassigned').length,'data-overview-driver="unassigned"'],['⚠ High priority · not on insurance list',driverMetricRows('insurance').length,'data-overview-driver="insurance"'],['Not in Command Center',driverMetricRows('not-cc').length,'data-overview-driver="not-cc"']],data.drivers.length)}</div><p class="overview-footnote">Insurance listing is based on the supplied insurer file. Services pool drivers are excluded from missing assignments.</p></section></div>
- <section class="card top-space"><div class="card-head"><div><h2>Recent activity</h2><p>Latest changes across the shared workspace</p></div><button data-nav="activity">View all activity ↗</button></div>${data.audit.slice(0,5).map(a=>`<div class="list-row"><div><b>${esc(a.action)}</b><p>${esc(a.note)}</p></div><small>${esc(fmt(a.time))}</small></div>`).join('')||'<div class="overview-footnote">No activity recorded yet.</div>'}</section>`;
+ <section class="card"><div class="card-head"><div><h2>Driver follow-up</h2><p>${data.drivers.length} active drivers · select a group to review</p></div><button data-nav="drivers">Driver Register ↗</button></div><div class="overview-chart">${bars([['Without assigned vehicle',driverMetricRows('unassigned').length,'data-overview-driver="unassigned"'],['⚠ High priority · not on insurance list',driverMetricRows('insurance').length,'data-overview-driver="insurance"'],['Not in Command Center',driverMetricRows('not-cc').length,'data-overview-driver="not-cc"'],['High-severity driver issues',data.drivers.filter(d=>driverSafetyStatus(d.id,data.driverIssues)==='red').length,'data-overview-safety="red"']],data.drivers.length)}</div><p class="overview-footnote">Insurance listing is based on the supplied insurer file. Services pool drivers are excluded from missing assignments.</p></section></div>
+ <section class="card top-space"><div class="card-head"><div><h2>Recent fleet activity</h2><p>Latest changes to shared fleet and driver records</p></div><button data-nav="activity">View all activity ↗</button></div>${data.audit.slice(0,5).map(a=>`<div class="list-row"><div><b>${esc(a.action)}</b><p>${esc(a.note)}</p></div><small>${esc(fmt(a.time))}</small></div>`).join('')||'<div class="overview-footnote">No activity recorded yet.</div>'}</section>`;
 }
 
 function hasRecordedCrash(v){return !!v.crashRepairActive||(v.crashHistory||[]).some(c=>!/^cancell?ed$/i.test(c.status)&&!c.canceledAt);}
@@ -274,7 +308,11 @@ document.addEventListener('click',async event=>{const el=event.target.closest('b
  if(el.dataset.recordCrash)crashModal(el.dataset.recordCrash);
  if(el.dataset.editCrash)crashModal(el.dataset.vehicleId,el.dataset.editCrash);
  if(el.dataset.driverSectionMetric){driverArchiveView=false;driverCheckFilter=el.dataset.driverSectionMetric;driverSectionFilter=el.dataset.driverSection;driverArea='';driverSearch='';render();}
- if(el.dataset.overviewDriver){nav('drivers');driverArchiveView=false;driverCheckFilter=el.dataset.overviewDriver;driverSectionFilter='';driverArea='';driverSearch='';render();}
+ if(el.dataset.overviewInspections){nav('inventory');inspectionStatus='Needed';inspectionSearch='';filter='inspections';render();return;}
+ if(el.dataset.overviewSafety){nav('drivers');driverArchiveView=false;driverSectionFilter='';driverSearch='';safetyFilter=el.dataset.overviewSafety;render();return;}
+ if(el.dataset.overviewUnlock){openOverviewUnlock();return;}
+ if(el.dataset.overviewLock){lockOverview();render();return;}
+ if(el.dataset.overviewDriver!==undefined){nav('drivers');driverArchiveView=false;driverCheckFilter=el.dataset.overviewDriver;driverSectionFilter='';driverArea='';driverSearch='';render();}
  if(el.dataset.driverCheckCard!==undefined){driverCheckFilter=driverCheckFilter===el.dataset.driverCheckCard?'':el.dataset.driverCheckCard;render();}
  if(el.dataset.driverMetric){const same=driverCheckFilter===el.dataset.driverMetric&&!driverArchiveView;driverArchiveView=false;driverCheckFilter=same?'':el.dataset.driverMetric;driverArea='';driverSearch='';render();}
  if(el.dataset.driverMetricArea){driverArea=el.dataset.driverMetricArea==='*'?'':el.dataset.driverMetricArea;render();}
