@@ -11,6 +11,66 @@ const filters={
  'Type missing':d=>!d.fields['What Type of Tech?'],
  'No assigned user':d=>!norm(d.fields['Assigned User'])
 };
+const deviceColumns=[
+ ['device','Device / ID'],
+ ['status','Status'],
+ ['Assigned User','Assigned user'],
+ ['Phone Number','Phone'],
+ ['Division','Division'],
+ ['City and State','City and state'],
+ ['Date Assigned','Assigned']
+];
+const displayDevice=d=>[d.fields['What Type of Tech?']||'Device',d.fields['Device ID #']||'#'+d.id].join(' · ');
+const blank=value=>!norm(value)||/^(?:n\/?a|unknown|—|-)$/i.test(String(value).trim());
+const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+function dateValue(value){
+ if(blank(value))return null;
+ const text=String(value).trim();
+ // Imported dates can be ISO or US-formatted; compare actual calendar dates.
+ const match=text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+ const timestamp=Date.parse(match?`${match[3]}-${match[1].padStart(2,'0')}-${match[2].padStart(2,'0')}`:text);
+ return Number.isFinite(timestamp)?timestamp:null;
+}
+function deviceSortValue(d,key){
+ if(key==='device')return displayDevice(d);
+ if(key==='status')return d.status;
+ const value=d.fields[key];
+ if(key==='Date Assigned')return dateValue(value);
+ if(key==='Phone Number')return blank(value)?null:phone(value)||null;
+ return blank(value)?null:String(value).trim();
+}
+export function matchingDeviceRows(records,filter='All devices',query='',sortKey='',direction='asc'){
+ const term=norm(query),digits=phone(query);
+ const results=records.filter(d=>filters[filter](d)&&(
+  Object.entries(d.fields).some(([k,v])=>!secret(k)&&norm(v).includes(term))||
+  (digits.length>=3&&!/[a-z]/i.test(query)&&phone(d.fields['Phone Number']).includes(digits))));
+ if(!deviceColumns.some(([key])=>key===sortKey))return results;
+ return results.sort((a,b)=>{
+  const av=deviceSortValue(a,sortKey),bv=deviceSortValue(b,sortKey);
+  if(av==null||bv==null)return av==null?(bv==null?0:1):-1;
+  const comparison=typeof av==='number'&&typeof bv==='number'?av-bv:collator.compare(String(av),String(bv));
+  return comparison*(direction==='desc'?-1:1);
+ });
+}
+// Explicit inventory-only allowlist: never include passwords or account credentials.
+const csvColumns=[
+ ['Device Type','What Type of Tech?'],['Device ID','Device ID #'],['Status','status'],
+ ['Assigned User','Assigned User'],['Phone Number','Phone Number'],['Division','Division'],
+ ['City and State','City and State'],['Date Assigned','Date Assigned'],
+ ['IMEI','IMEI'],['Serial Number','Serial Number'],['Electronic Issued','ELECTRONIC ISSUED']
+];
+function csvCell(value){
+ let text=String(value??'');
+ // Prevent formula execution when opening untrusted spreadsheet cells.
+ if(/^\s*[=+@-]/.test(text)||/^[\t\r\n]/.test(text))text="'"+text;
+ return '"'+text.replace(/"/g,'""')+'"';
+}
+export function companyDevicesCsv(rows){
+ return '\uFEFF'+[
+  csvColumns.map(([label])=>csvCell(label)).join(','),
+  ...rows.map(d=>csvColumns.map(([,key])=>csvCell(key==='status'?d.status:key==='Device ID #'?(d.fields[key]||'#'+d.id):key==='What Type of Tech?'?(d.fields[key]||'Device'):d.fields[key])).join(','))
+ ].join('\r\n');
+}
 export async function unlock(key,request){
  const encoder=new TextEncoder();
  const password=await crypto.subtle.importKey('raw',encoder.encode(key),'PBKDF2',false,['deriveBits']);
@@ -41,7 +101,7 @@ export async function unlock(key,request){
  return {proof,records,encrypt};
 }
 export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers,endpoint}){
- let session,query='',filter='All devices',timer,generation=0;
+ let session,query='',filter='All devices',sortKey='',sortDirection='asc',timer,generation=0;
  async function request(body){
   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!r.ok)throw Error(r.status===403?'Check your company password.':r.status===409?'Device records changed elsewhere. Lock and reopen to refresh.':'Device request failed. Please retry.');
@@ -50,27 +110,34 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
  function lock(){
   generation++;
   clearTimeout(timer);
-  session=null;query='';filter='All devices';
+  session=null;query='';filter='All devices';sortKey='';sortDirection='asc';
   if(small.querySelector('#device-detail')){small.close();small.replaceChildren()}
  }
  function resetTimer(){
   clearTimeout(timer);
   timer=setTimeout(()=>{lock();render()},15*60*1000);
  }
+ function results(){return matchingDeviceRows(session.records,filter,query,sortKey,sortDirection)}
+ function download(){
+  const rows=results();
+  const url=URL.createObjectURL(new Blob([companyDevicesCsv(rows)],{type:'text/csv;charset=utf-8;'}));
+  const a=document.createElement('a');
+  a.href=url;a.download='CCS-company-devices.csv';document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  toast(`Exported ${rows.length} matching devices.`);
+ }
  function list(){
-  const results=session.records.filter(d=>filters[filter](d)&&(
-   Object.entries(d.fields).some(([k,v])=>!secret(k)&&norm(v).includes(norm(query)))||
-   (phone(query).length>=3&&!/[a-z]/i.test(query)&&phone(d.fields['Phone Number']).includes(phone(query)))));
-  return `<div style="padding:12px 20px">${filter} · ${results.length} of ${session.records.length}</div>
-  <div class="table-wrap"><table><thead><tr><th>Device / ID</th><th>Status</th><th>Assigned user</th><th>Phone</th><th>Division</th><th>City and state</th><th>Assigned</th></tr></thead>
-  <tbody>${results.map(({id,status,fields:f})=>`<tr data-device="${id}" style="cursor:pointer"><td><button class="link">${esc(f['What Type of Tech?']||'Device')} · ${esc(f['Device ID #']||'#'+id)}</button></td>
+  const rows=results();
+  return `<div style="padding:12px 20px">${filter} · ${rows.length} of ${session.records.length}</div>
+  <div class="table-wrap"><table><thead><tr>${deviceColumns.map(([key,title])=>`<th aria-sort="${sortKey===key?(sortDirection==='asc'?'ascending':'descending'):'none'}"><div class="column-controls"><button type="button" class="sort-button" data-device-sort="${esc(key)}" title="Sort ${title}">${title} <span aria-hidden="true">${sortKey===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</span></button></div></th>`).join('')}</tr></thead>
+  <tbody>${rows.map(({id,status,fields:f})=>`<tr data-device="${id}" style="cursor:pointer"><td><button class="link">${esc(f['What Type of Tech?']||'Device')} · ${esc(f['Device ID #']||'#'+id)}</button></td>
   <td><b style="color:${colors[status]}">${status}</b></td>${['Assigned User','Phone Number','Division','City and State','Date Assigned'].map(k=>`<td>${esc(f[k]||'—')}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="7">No matching devices. Try another search or select All devices.</td></tr>'}</tbody></table></div>`;
  }
  function page(){
   if(!session)return `<section class="card"><div class="card-head"><div><h2>Unlock company devices</h2><p>Contains private account details. Locks after 15 minutes of inactivity or when you leave this tab.</p></div></div>
   <form id="unlock-devices" class="stack" style="padding:22px;max-width:520px"><label>Company password<input type="password" autocomplete="off" required></label><button class="primary">Unlock devices</button></form></section>`;
   return `<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">${Object.entries(filters).map(([name,test])=>`<button class="stat" data-device-filter="${name}" aria-pressed="${filter===name}" style="color:${colors[name]||'#77d6ff'};border-color:currentColor;${filter===name?'outline:2px solid currentColor;outline-offset:2px':''}"><span class="stat-label" style="color:inherit">${name}</span><strong style="color:inherit">${session.records.filter(test).length}</strong></button>`).join('')}</div>
-  <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button class="primary" id="device-add">+ Add device</button><button id="device-lock">Lock</button></div><div id="device-list">${list()}</div></section>`;
+  <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button type="button" id="device-export" title="Download matching devices without passwords or account credentials">Download CSV</button><button class="primary" id="device-add">+ Add device</button><button id="device-lock">Lock</button></div><div id="device-list">${list()}</div></section>`;
  }
  function editor(d){
   const current=session;
@@ -177,6 +244,17 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
  content.addEventListener('click',e=>{
   if(!session)return;
   resetTimer();
+  const sort=e.target.closest('[data-device-sort]');
+  if(sort){
+   const key=sort.dataset.deviceSort;
+   if(sortKey===key)sortDirection=sortDirection==='asc'?'desc':'asc';
+   else{sortKey=key;sortDirection='asc'}
+   const listElement=content.querySelector('#device-list');
+   listElement.innerHTML=list();
+   [...listElement.querySelectorAll('[data-device-sort]')].find(button=>button.dataset.deviceSort===key)?.focus();
+   return;
+  }
+  if(e.target.closest('#device-export')){download();return}
   const row=e.target.closest('[data-device]'),card=e.target.closest('[data-device-filter]');
   if(row)details(session.records.find(d=>d.id===Number(row.dataset.device)));
   if(card){filter=card.dataset.deviceFilter;render()}
