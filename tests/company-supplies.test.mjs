@@ -64,13 +64,14 @@ test('warehouse access encryption is domain and warehouse bound',async()=>{
  await assert.rejects(auth.decrypt(cipher,'another-warehouse'));
  assert.equal(await auth.encrypt('','warehouse-one'),'');
 });
-test('Company Supplies is wired into Fleet navigation and clears its session on leaving',async()=>{
+test('Company Supplies is wired into Asset navigation and keeps the shared session across tabs',async()=>{
  const fs=await import('node:fs/promises');
  const app=await fs.readFile(new URL('../app.js',import.meta.url),'utf8');
  const html=await fs.readFile(new URL('../index.html',import.meta.url),'utf8');
  assert.match(app,/\['supplies','▦','Company Supplies'\]/);
  assert.match(app,/supplies:supplies\.page/);
- assert.match(app,/if\(page!=='supplies'\)supplies\.lock\(\)/);
+ assert.match(app,/if\(page!=='supplies'\)supplies\.closeDetails\(\)/);
+ assert.doesNotMatch(app,/if\(page!=='supplies'\)supplies\.lock\(\)/);
  assert.match(app,/API_BASE\.replace\('fleet-api','company-supplies'\)/);
  assert.match(html,/company-supplies\.css/);
 });

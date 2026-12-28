@@ -33,7 +33,7 @@ device records, passwords, or warehouse data in the public static repository.
 - Inventory CSV exports are available at all-regions, selected-region, and individual location levels, including expected placeholders and recorded value.
 - Delivery history can be searched, filtered by source region and source warehouse/office, opened, and exported to CSV using the matching filters. CCS transfers are counted once against their source. Neither CSV contains protected warehouse access notes.
   Receipts and stock counts remain visible under Stock activity.
-- Overview includes private aggregate device and supply metrics, loaded after the same company password is entered. Dashboard summaries are cleared when leaving Overview or after 15 minutes; individual registers still lock independently. The overview does not store credentials or full records.
+- Overview includes private aggregate device and supply metrics, loaded after the same company password is entered. The app prompts once on startup; Overview, Company Devices and Company Supplies then share a single in-memory session until the user locks the workspace, reloads, or closes the page. Users can dismiss the prompt to access the existing fleet-only functions. Refresh reads use derived keys/proof only, never a stored password. Dashboard totals are calculated from the authenticated registries; no credentials or full records are placed in the dashboard.
 - Opening balances should be physically verified. An expected placeholder has no verified
   inventory; do not treat it as a confirmed zero-stock item.
 

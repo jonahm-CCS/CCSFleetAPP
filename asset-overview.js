@@ -1,4 +1,4 @@
-import {supplySummary} from './company-supplies.js?v=6';
+import {supplySummary} from './company-supplies.js?v=7';
 
 // Only aggregate counts and values leave the authenticated read workflows.
 // Device credentials and warehouse access notes are never kept in dashboard state.
@@ -34,8 +34,8 @@ const cash=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'
 function cells(rows){return rows.map(([label,n,tone=''])=>`<div class="asset-detail-cell ${tone}"><span>${label}</span><strong>${n}</strong></div>`).join('')}
 export function protectedAssetCards(snapshot,esc){
  const d=snapshot?.devices,s=snapshot?.supplies;
- const unavailable=name=>`<div class="asset-protected-empty"><strong>${snapshot?'Unavailable':'Locked'}</strong><p>${snapshot?'Could not load '+name+' totals. Retry with the company password.':'Unlock devices and supplies to view current totals.'}</p></div>`;
- return `<section class="card asset-secure-panel"><div class="card-head"><div><h2>Devices &amp; supplies</h2><p>${snapshot?'Snapshot as of '+esc(new Date(snapshot.loadedAt).toLocaleString())+' · private summaries only':'Protected company inventory'}</p></div><div class="actions"><button class="primary" data-overview-unlock="true">${snapshot?'Refresh secure metrics':'Unlock secure metrics'}</button>${snapshot?'<button data-overview-lock="true">Lock</button>':''}</div></div>
+ const unavailable=name=>`<div class="asset-protected-empty"><strong>${snapshot?'Unavailable':'Locked'}</strong><p>${snapshot?'Could not load '+name+' totals. Use Refresh inventory to retry.':'Unlock the asset workspace once to view current totals.'}</p></div>`;
+ return `<section class="card asset-secure-panel"><div class="card-head"><div><h2>Devices &amp; supplies</h2><p>${snapshot?'Inventory snapshot as of '+esc(new Date(snapshot.loadedAt).toLocaleString())+' · private summaries only':'Protected company inventory'}</p></div><div class="actions"><button class="primary" data-overview-unlock="true">${snapshot?'Refresh inventory':'Unlock workspace'}</button>${snapshot?'<button data-overview-lock="true">Lock workspace</button>':''}</div></div>
  <div class="asset-private-grid"><section class="asset-detail"><div class="asset-detail-heading"><div><h3>Company devices</h3><p>Phones, computers and other technology</p></div><button data-nav="devices">Open registry ↗</button></div>
  ${d?`<div class="asset-detail-grid">${cells([['All devices',fmtNumber(d.total)],['Active',fmtNumber(d.active),'asset-positive'],['Inactive',fmtNumber(d.inactive)],['Unknown status',fmtNumber(d.unknown),d.unknown?'asset-warning':''],['Phones',fmtNumber(d.phones)],['Computers',fmtNumber(d.computers)],['Type missing',fmtNumber(d.typeMissing),d.typeMissing?'asset-warning':''],['No assigned user',fmtNumber(d.unassigned)],['Active &amp; unassigned',fmtNumber(d.activeUnassigned),d.activeUnassigned?'asset-warning':'']])}</div>`:unavailable('device')}</section>
  <section class="asset-detail"><div class="asset-detail-heading"><div><h3>Company supplies</h3><p>Warehouses, stock and deliveries</p></div><button data-nav="supplies">Open supplies ↗</button></div>

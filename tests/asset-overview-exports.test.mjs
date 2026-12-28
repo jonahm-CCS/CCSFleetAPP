@@ -47,7 +47,7 @@ test('unavailable private module is not represented as zero; locked summary rend
  const snapshot=await loadOverviewSummaries({loadDevices:()=>{throw Error('Not authorized')},loadSupplies:()=>fixture()});
  assert.equal(snapshot.devices,null);assert.equal(snapshot.supplies.units,10);
  const locked=protectedAssetCards(null,String);
- assert.match(locked,/Unlock secure metrics/);assert.doesNotMatch(locked,/Warehouse Three|Region One|\$203/);
+ assert.match(locked,/Unlock workspace/);assert.doesNotMatch(locked,/Warehouse Three|Region One|\$203/);
  const partial=protectedAssetCards(snapshot,String);assert.match(partial,/Unavailable/);assert.match(partial,/Region One/);assert.match(partial,/\$203\.00|\$203/);
  const loaded=await loadOverviewSummaries({loadDevices:()=>[],loadSupplies:()=>{throw Error('Not authorized')}});
  assert.equal(loaded.devices.total,0);assert.equal(loaded.supplies,null);

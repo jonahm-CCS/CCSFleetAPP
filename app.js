@@ -1,8 +1,9 @@
 import {ArchiveQueue} from './archive-queue.js?v=1';
-import {deviceRegistry,unlock as unlockDevices} from './company-devices.js?v=sort-export-1';
-import {supplyRegistry,supplyAccess} from './company-supplies.js?v=6';
-import {loadOverviewSummaries,protectedAssetCards} from './asset-overview.js?v=1';
-let secureOverview=null,overviewGeneration=0,overviewTimer;
+import {deviceRegistry,deviceAccess} from './company-devices.js?v=workspace-session-1';
+import {supplyRegistry,supplyAccess} from './company-supplies.js?v=7';
+import {deviceOverview,suppliesOverview,protectedAssetCards} from './asset-overview.js?v=2';
+import {createWorkspaceSession} from './workspace-session.js?v=1';
+let secureOverview=null;
 import {inspectionContext,completedWithinDays} from './inspection-view.js?v=inspection-reminders-20261211';
 let inspectionStatus='Needed',inspectionSearch='',inspectionDays=30,inspectionReminderDraft=null;
 import {multipleDriverVehicles} from './supabase/functions/fleet-api/driver-links.mjs';
@@ -126,32 +127,47 @@ async function archiveQueueTick(){await archiveQueue.tick();if(archiveRefreshNee
 async function refresh(){data=await api('/api/bootstrap');data.drivers=data.drivers||[];data.driverEvidence=data.driverEvidence||[];data.uploads=data.uploads||[];assetValues=buildAssetValues(data.vehicles,data.evidence,data.sources);render();}
 let recordedCrashesOnly=false;
 function nav(p){if(p!==page)recordedCrashesOnly=false;registryAssetScope='vehicles';page=p;safetyFilter='';driverArea='';driverCheckFilter='';search='';filter='all';stateFilter='';ownershipFilter='';driverFilter='';sectionFilter='';duplicateField='';duplicateValue='';index=0;location.hash=p;render();}
-function lockOverview(){++overviewGeneration;clearTimeout(overviewTimer);secureOverview=null;if(small.querySelector('#overview-unlock-form')){if(small.open)small.close();small.replaceChildren()}}
-function openOverviewUnlock(){
- showSmall('Unlock asset overview',`<form id="overview-unlock-form" class="stack" autocomplete="off"><p>Enter the Company Devices / Supplies password to load private inventory totals. Individual records remain protected in their registries.</p><label>Company password<input type="password" autocomplete="off" required></label><div class="error" role="alert"></div><button type="submit" class="primary">Load device &amp; supply totals</button></form>`);
+function applyOverviewSnapshot(){
+ if(!workspaceSession.isUnlocked()){secureOverview=null;return}
+ const d=devices.snapshot(),s=supplies.snapshot();
+ const times=[d?.updatedAt,s?.updatedAt].filter(Boolean).sort();
+ secureOverview={devices:d?deviceOverview(d.records):null,supplies:s?suppliesOverview(s.state):null,loadedAt:times[0]||new Date().toISOString()};
 }
-async function overviewRequest(endpoint,proof){
- const r=await fetch(API_BASE.replace('fleet-api',endpoint),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proof})});
- if(!r.ok)throw Error('Protected inventory could not be loaded.');return r.json();
+function openOverviewUnlock(){
+ if(workspaceSession.isUnlocked()){refreshProtectedInventory();return}
+ showSmall('Unlock CCS Asset Management',`<form id="overview-unlock-form" class="stack" autocomplete="off"><p>Enter the company password once to unlock Overview, Company Devices and Company Supplies for this open app tab.</p><label>Company password<input type="password" autocomplete="off" required autofocus></label><div class="error" role="alert"></div><button type="submit" class="primary">Unlock workspace</button><button type="button" data-close="small-dialog">Continue with fleet only</button><small>Lock the workspace when finished. Closing or reloading the app clears the session.</small></form>`);
+}
+function lockWorkspace(){
+ workspaceSession.lock();secureOverview=null;
+ if(small.open&&small.querySelector('#overview-unlock-form'))small.close();
+ if(small.querySelector('#overview-unlock-form'))small.replaceChildren();
+ if(data)render();toast('Protected inventory locked.');
+}
+async function refreshProtectedInventory(quiet=false){
+ const originalPage=page,result=await workspaceSession.refresh();
+ if(!result||!workspaceSession.isUnlocked())return;
+ if(data&&page===originalPage&&!small.open&&!drawer.open)render();
+ if(!quiet)toast(result.devices&&result.supplies?'Device and supply inventory refreshed.':'Some private inventory could not refresh. Retry when connected.');
 }
 small.addEventListener('submit',async event=>{
  const f=event.target;if(f.id!=='overview-unlock-form')return;event.preventDefault();event.stopPropagation();
- const attempt=++overviewGeneration,button=f.querySelector('button'),input=f.querySelector('input'),password=input.value;
- button.disabled=true;f.querySelector('.error').textContent='Loading current inventory…';input.value='';
+ const button=f.querySelector('button[type=submit]'),input=f.querySelector('input'),password=input.value;
+ button.disabled=true;f.querySelector('.error').textContent='Loading company inventory…';input.value='';
  try{
-  const snapshot=await loadOverviewSummaries({
-   loadDevices:async()=>{const {records}=await unlockDevices(password,body=>overviewRequest('company-devices',body.proof));return records},
-   loadSupplies:async()=>{const {proof}=await supplyAccess(password);const r=await overviewRequest('company-supplies',proof);if(!r.payload)throw Error('Invalid response');return r.payload}
-  });
-  if(attempt!==overviewGeneration||page!=='overview'||!small.open||!f.isConnected)return;
-  if(!snapshot.devices&&!snapshot.supplies){f.querySelector('.error').textContent='Could not load either registry. Check the company password or connection, then retry.';return}
-  secureOverview=snapshot;small.close();clearTimeout(overviewTimer);overviewTimer=setTimeout(()=>{lockOverview();render()},15*60*1000);render();
- }finally{button.disabled=false}
+  const result=await workspaceSession.unlock(password);
+  if(!result)return;
+  if(!f.isConnected||!small.open){workspaceSession.lock();if(data)render();return}
+  f.dataset.workspaceAuthorized='true';small.close();if(data)render();
+  if(!result.devices||!result.supplies)toast('Workspace unlocked. One inventory registry is unavailable; use Refresh to retry.');
+ }catch(error){if(f.isConnected&&small.open)f.querySelector('.error').textContent=error.message}
+ finally{button.disabled=false}
 });
+small.addEventListener('close',()=>{const f=small.querySelector('#overview-unlock-form');if(!small.open&&f){if(f.dataset.workspaceAuthorized!=='true'){workspaceSession.lock();if(data)render()}small.replaceChildren()}});
 function render(){
- if(page!=='overview')lockOverview();
- if(page!=='devices')devices.lock();
- if(page!=='supplies')supplies.lock();
+ if(page!=='devices')devices.closeDetails();
+ if(page!=='supplies')supplies.closeDetails();
+ applyOverviewSnapshot();
+ const lockButton=$('#workspace-lock');if(lockButton)lockButton.textContent=workspaceSession.isUnlocked()?'Lock workspace':'Unlock workspace';
  const renderNavButton=([p,i,n])=>`<button data-nav="${p}" class="${p===page?'active':''}" ${p===page?'aria-current="page"':''}><span class="nav-icon">${i}</span>${n}</button>`;
  $('#nav').innerHTML=navs.map(entry=>entry[0]==='inventory'?`<div class="nav-group" role="group" aria-labelledby="nav-company-vehicles-title"><div id="nav-company-vehicles-title" class="nav-group-title">Company Vehicles</div>${navs.filter(([key])=>key==='inventory'||key==='drivers').map(renderNavButton).join('')}</div>`:entry[0]==='drivers'?'':renderNavButton(entry)).join('');$('#title').textContent=navs.find(n=>n[0]===page)?.[2]||'Vehicle register';content.innerHTML=({overview,inventory,devices:devices.page,supplies:supplies.page,review,sources,drivers:driversPage,slack:slackPage,activity}[page]||overview)();renderArchiveQueue();
 }
@@ -311,7 +327,8 @@ document.addEventListener('click',async event=>{const el=event.target.closest('b
  if(el.dataset.overviewInspections){nav('inventory');inspectionStatus='Needed';inspectionSearch='';filter='inspections';render();return;}
  if(el.dataset.overviewSafety){nav('drivers');driverArchiveView=false;driverSectionFilter='';driverSearch='';safetyFilter=el.dataset.overviewSafety;render();return;}
  if(el.dataset.overviewUnlock){openOverviewUnlock();return;}
- if(el.dataset.overviewLock){lockOverview();render();return;}
+ if(el.dataset.overviewLock){lockWorkspace();return;}
+ if(el.id==='workspace-lock'){if(workspaceSession.isUnlocked())lockWorkspace();else openOverviewUnlock();return;}
  if(el.dataset.overviewDriver!==undefined){nav('drivers');driverArchiveView=false;driverCheckFilter=el.dataset.overviewDriver;driverSectionFilter='';driverArea='';driverSearch='';render();}
  if(el.dataset.driverCheckCard!==undefined){driverCheckFilter=driverCheckFilter===el.dataset.driverCheckCard?'':el.dataset.driverCheckCard;render();}
  if(el.dataset.driverMetric){const same=driverCheckFilter===el.dataset.driverMetric&&!driverArchiveView;driverArchiveView=false;driverCheckFilter=same?'':el.dataset.driverMetric;driverArea='';driverSearch='';render();}
@@ -445,12 +462,16 @@ document.addEventListener('submit',async e=>{if(e.target.dataset.slackReview)ret
  if(f.id==='import-form'){const file=f.querySelector('[name=file]').files[0];if(file.size>3*1024*1024)throw Error('CSV must be under 3 MB.');const csv=await file.text();const r=await api('/api/import/preview','POST',{csv});importData={csv,sourceName:b.sourceName,hash:r.hash};const errors=r.rows.filter(x=>x.error);$('#import-preview').innerHTML=`<h3 class="top-space">Preview: ${r.rows.length} rows</h3><p>${r.rows.filter(x=>x.action==='Create vehicle').length} new vehicles · ${r.rows.filter(x=>x.action==='Add evidence').length} existing matches · ${errors.length} errors</p><div class="table-wrap"><table><thead><tr><th>Row</th><th>VIN</th><th>Result</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${x.row}</td><td class="mono">${esc(x.vin)}</td><td>${esc(x.error||x.action)}</td></tr>`).join('')}</tbody></table></div><div class="form-footer"><button id="commit-import" class="primary" ${errors.length||!r.rows.length?'disabled':''}>Confirm import</button></div>`;}
  }catch(error){if(err)err.textContent=error.message;else toast(error.message);if(f.id==='source-upload-form'&&$('#upload-progress'))$('#upload-progress').textContent='';}finally{if(button)button.disabled=false;}});
 window.addEventListener('hashchange',()=>{const p=location.hash.slice(1);if(navs.some(n=>n[0]===p)&&p!==page){page=p;index=0;render();}});
-const devices=deviceRegistry({content,small,showSmall,esc,toast,render,drivers:()=>data.drivers,endpoint:API_BASE.replace('fleet-api','company-devices')});
-const supplies=supplyRegistry({content,small,showSmall,esc,toast,render,endpoint:API_BASE.replace('fleet-api','company-supplies')});
+const devices=deviceRegistry({content,small,showSmall,esc,toast,render,drivers:()=>data.drivers,endpoint:API_BASE.replace('fleet-api','company-devices'),workspaceLock:lockWorkspace,workspaceUnlocked:()=>workspaceSession.isUnlocked()});
+const supplies=supplyRegistry({content,small,showSmall,esc,toast,render,endpoint:API_BASE.replace('fleet-api','company-supplies'),workspaceLock:lockWorkspace,workspaceUnlocked:()=>workspaceSession.isUnlocked()});
+const workspaceSession=createWorkspaceSession({deriveDevices:deviceAccess,deriveSupplies:supplyAccess,connectDevices:devices.connect,connectSupplies:supplies.connect,lockDevices:devices.lock,lockSupplies:supplies.lock});
+// Always discard in-memory protected data on document navigation, including back/forward cache.
+window.addEventListener('pagehide',()=>{workspaceSession.lock();secureOverview=null;if(small.querySelector('#overview-unlock-form')){if(small.open)small.close();small.replaceChildren()}if(data)render()});
+window.addEventListener('pageshow',event=>{if(event.persisted&&data){render();openOverviewUnlock()}});
 if(navs.some(n=>n[0]===location.hash.slice(1)))page=location.hash.slice(1);
-refresh().catch(e=>content.innerHTML=`<div class="notice amber">Could not load the database: ${esc(e.message)}. Make sure the Node.js server is running, then refresh.</div>`);
+refresh().then(()=>{if(!workspaceSession.isUnlocked()&&!small.open)openOverviewUnlock()}).catch(e=>content.innerHTML=`<div class="notice amber">Could not load the database: ${esc(e.message)}. Make sure the Node.js server is running, then refresh.</div>`);
 
-setInterval(()=>{if(page!=='devices'&&!drawer.open&&!small.open&&document.visibilityState==='visible')refresh().catch(()=>{});},30000);
+setInterval(()=>{if(page!=='devices'&&page!=='supplies'&&!drawer.open&&!small.open&&document.visibilityState==='visible'){refresh().catch(()=>{});if(page==='overview'&&workspaceSession.isUnlocked())refreshProtectedInventory(true)}},30000);
 
 function slackReviewForm(e){const fields=slackFields(e),drivers=[...data.drivers,...(data.archivedDrivers||[])],ranked=suggestedDrivers(fields.name,drivers),best=ranked[0]?.score>=0.5?ranked[0].driver.id:'',vehicle=suggestedVehicle(fields,data.vehicles),people=['deactivated','activated','driver-swap'].includes(e.type);return `<form class="stack" data-slack-review="${esc(e.id)}"><p>${e.type==='deactivated'?'Confirm which driver to deactivate. Their current assignment will be released.':e.type==='driver-swap'?'Confirm the incoming driver and vehicle before updating the assignment.':'Review the matching records below.'}</p>${people?`<p>Closest name matches: ${ranked.slice(0,3).map(x=>esc(x.driver.name)+(x.driver.archived?' (archived)':'')).join(' · ')||'No close match found'}. Suggestions require your confirmation.</p><label>Driver<select name="driverId"><option value="">Choose a driver</option>${[...ranked.map(x=>x.driver),...drivers.filter(d=>!ranked.some(x=>x.driver.id===d.id))].map(d=>`<option value="${d.id}" ${d.id===best?'selected':''}>${esc(d.name)}${d.archived?' · Archived':' · Current driver'}</option>`).join('')}</select></label><button type="button" data-slack-add-driver="${e.id}">＋ Add missing driver</button>`:''}${['vehicle-check','driver-swap'].includes(e.type)?`<label>Vehicle<select name="vehicleId"><option value="">Choose a vehicle</option>${data.vehicles.filter(v=>!v.mergedInto&&v.operationalState!=='Disposed').map(v=>`<option value="${v.id}" ${vehicle?.id===v.id?'selected':''}>${esc(label(v))} · ${esc(v.plate)}${v.driver?' · '+esc(v.driver):''}</option>`).join('')}</select></label><button type="button" data-slack-add-vehicle="${e.id}">＋ Add missing vehicle</button>`:''}<div class="actions">${e.type==='deactivated'?'<button class="primary" name="action" value="deactivate">Confirm deactivate driver</button>':e.type==='activated'?'<button class="primary" name="action" value="activate">Confirm activate / restore driver</button>':e.type==='driver-swap'?'<button class="primary" name="action" value="swap">Confirm update vehicle assignment</button><button name="action" value="restore">Restore selected archived driver</button>':'<button class="primary" name="action" value="link-check">Link inspection report</button>'}<button name="action" value="dismiss">Dismiss / already handled</button></div><div class="error" role="alert"></div></form>`;}
 function slackPage(){return `<section class="card"><div class="card-head"><div><h2>Slack · #fleet-management-ops</h2><p>${data.slackConnection?'Last received: '+esc(new Date(data.slackConnection.lastReceivedAt).toLocaleString()):'Awaiting Slack notices'}</p></div></div><div class="dialog-body"><p>Deactivations and vehicle swaps require confirmation. Review suggested matches, or add a missing record here and then confirm the notice. Services vehicles retain pooled assignments.</p></div></section>${(data.slackEvents||[]).map(e=>`<section class="card top-space"><div class="card-head"><h3>${esc(e.type)} ${esc(e.name||slackFields(e).name)}</h3>${badge(e.status,e.status==='Applied'||e.status==='Reviewed'?'green':'amber')}</div><div class="dialog-body"><pre style="white-space:pre-wrap">${esc(e.text)}</pre><a href="${esc(e.url)}" target="_blank" rel="noopener">Open Slack message and photos</a>${e.status.startsWith('Needs')?slackReviewForm(e):''}</div></section>`).join('')||'<div class="notice">No Slack notices received yet.</div>'}`;}

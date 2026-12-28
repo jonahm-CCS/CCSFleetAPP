@@ -61,16 +61,19 @@ export function supplyDeliveryCsv(deliveries,regions){
  const headers=['Delivery ID','Date','Source region','Source warehouse / office','Destination type','Destination name','Delivery address / handoff location','Receiving contact','Contact phone','Delivered by','Supply','Variant','Quantity','Unit cost','Line value','Notes'];
  return '\uFEFF'+[headers.map(csvCell).join(','),...deliveries.flatMap(d=>d.lines.map(l=>[d.id,d.date,regions.find(r=>r.id===d.regionId)?.name||'',d.warehouseName,d.destinationType||'Property',d.destinationName||d.property,d.address,d.recipient||'',d.contactPhone||'',d.actor,l.name,l.variant,l.quantity,(l.unitCostCents/100).toFixed(2),(lineValue(l)/100).toFixed(2),d.note].map(csvCell).join(',')))].join('\r\n');
 }
-export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoint}){
- let session=null,revision=0,state=null,tab='inventory',regionId='',warehouseId='',search='',ledgerRegion='',ledgerWarehouse='',timer,generation=0;
+export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoint,workspaceLock=null,workspaceUnlocked=null}){
+ let session=null,revision=0,state=null,tab='inventory',regionId='',warehouseId='',search='',ledgerRegion='',ledgerWarehouse='',timer,generation=0,updatedAt=null;
  const region=()=>state.regions.find(r=>r.id===regionId);
  const warehouse=()=>state.warehouses.find(w=>w.id===warehouseId);
  const itemsFor=id=>state.items.filter(i=>i.warehouseId===id).sort((a,b)=>itemLabel(a).localeCompare(itemLabel(b),undefined,{numeric:true,sensitivity:'base'}));
+ function closeDetails(){if(small.querySelector('[data-supply-dialog]')){if(small.open)small.close();small.replaceChildren()}}
+ async function connect(access){const attempt=++generation;const next=await request(access);if(attempt!==generation)throw Error('Session changed');if(session&&small.open&&small.querySelector('[data-supply-dialog]'))throw Error('Finish editing before refreshing');session=access;assign(next);resetTimer()}
+ function snapshot(){return session?{state,updatedAt}:null}
  function lock(){
-  ++generation;clearTimeout(timer);session=null;state=null;revision=0;tab='inventory';regionId='';warehouseId='';search='';ledgerRegion='';ledgerWarehouse='';
-  if(small.querySelector('[data-supply-dialog]')){small.close();small.replaceChildren()}
+  ++generation;clearTimeout(timer);session=null;state=null;updatedAt=null;revision=0;tab='inventory';regionId='';warehouseId='';search='';ledgerRegion='';ledgerWarehouse='';
+  closeDetails()
  }
- function resetTimer(){clearTimeout(timer);timer=setTimeout(()=>{lock();render()},15*60*1000)}
+ function resetTimer(){clearTimeout(timer);if(workspaceLock)return;timer=setTimeout(()=>{lock();render()},15*60*1000)}
  async function request(current,operation){
   let response;
   try{response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proof:current.proof,...(operation?{operation,revision}:{})})})}catch{throw Error('Supplies connection lost. Retry the same request or refresh inventory.')}
@@ -79,14 +82,14 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
   if(!data.payload||!Number.isSafeInteger(data.revision))throw Error('Invalid supplies response.');
   return data;
  }
- function assign(next){state=next.payload;revision=next.revision}
+ function assign(next){if(next.revision<revision)return;state=next.payload;revision=next.revision;updatedAt=new Date().toISOString()}
  function button(label,action,id='',primary=false,extra=''){return `<button type="button" class="${primary?'primary':''}" data-supply-action="${action}" data-supply-id="${esc(id)}" ${extra}>${label}</button>`}
  function stat(label,value,note=''){return `<div class="stat supply-stat"><span class="stat-label">${label}</span><strong>${value}</strong>${note?`<small>${note}</small>`:''}</div>`}
  function metrics(){
   const s=supplySummary(state);
   return `<div class="stats supply-stats">${stat('Regions',number(state.regions.length))}${stat('Warehouses',number(s.warehouses),number(s.locations-s.warehouses)+' office locations')}${stat('Recorded units',number(s.units),number(s.stocked)+' locations with counted or received stock')}${stat('Recorded value',money(s.value),s.unverified?'Includes unverified balances':'')}${stat('Low / out of stock',number(s.low))}${stat('Deliveries',number(state.movements.filter(m=>m.kind==='Delivery').length))}</div>`;
  }
- function sectionTabs(){return `<div class="supply-tabbar" role="group" aria-label="Company supplies navigation">${[['inventory','Warehouses'],['deliveries','Deliveries'],['activity','Stock activity']].map(([id,label])=>button(label,'tab',id,false,`aria-pressed="${tab===id}"`)).join('')}<div class="supply-spacer"></div>${button('↻ Refresh','refresh')}${button('Lock','lock')}</div>`}
+ function sectionTabs(){return `<div class="supply-tabbar" role="group" aria-label="Company supplies navigation">${[['inventory','Warehouses'],['deliveries','Deliveries'],['activity','Stock activity']].map(([id,label])=>button(label,'tab',id,false,`aria-pressed="${tab===id}"`)).join('')}<div class="supply-spacer"></div>${button('↻ Refresh','refresh')}${button(workspaceLock?'Lock workspace':'Lock','lock')}</div>`}
  function stockCaption(s){return s.items?`${number(s.units)} units · ${money(s.value)} recorded`:'No inventory recorded'}
  function regionCards(){
   return `<section class="card supply-card"><div class="card-head"><div><h2>Regions</h2><p>Select a region to view its warehouses and office locations.</p></div><div class="supply-actions">${button('Export all inventory CSV ↓','export-inventory')}${button('+ Add region','region-new','',true)}</div></div><div class="supply-region-grid">${state.regions.map(r=>{
@@ -119,6 +122,7 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
   return `<section class="card supply-card"><div class="card-head"><div><h2>${tab==='deliveries'?'Delivery history':'Stock activity'}</h2><p>${tab==='deliveries'?'Completed property deliveries, transfers, and handoffs, with origin, destination, recipient and quantities.':'Receipts and physical stock counts.'}</p></div>${tab==='deliveries'?button('Export delivery CSV ↓','export'):''}</div><div class="supply-filters"><input type="search" id="supply-search" value="${esc(search)}" placeholder="Search source, destination, item or person…" aria-label="Search history"><select id="supply-region-filter" aria-label="Filter by source region"><option value="">All regions</option>${state.regions.map(r=>`<option value="${esc(r.id)}" ${r.id===ledgerRegion?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="supply-warehouse-filter" aria-label="Filter by source location"><option value="">All source locations</option>${ledgerLocations().map(w=>`<option value="${esc(w.id)}" ${w.id===ledgerWarehouse?'selected':''}>${esc(w.name)}${ledgerRegion?'':' · '+esc(state.regions.find(r=>r.id===w.regionId)?.name||'')}</option>`).join('')}</select></div><p class="supply-export-caption">History and CSV follow the source region, source location and search filters.</p><div id="supply-ledger">${ledgerTable()}</div></section>`;
  }
  function page(){
+  if(!session&&workspaceLock)return `<section class="card supply-card"><div class="card-head"><div><h2>${workspaceUnlocked()?'Company supplies unavailable':'Unlock asset workspace'}</h2><p>${workspaceUnlocked()?'Retry loading supply inventory.':'One company password unlocks Overview, Devices and Supplies.'}</p></div><button class="primary" data-overview-unlock="true">${workspaceUnlocked()?'Retry inventory':'Unlock workspace'}</button></div></section>`;
   if(!session)return `<section class="card supply-card"><div class="card-head"><div><h2>Unlock company supplies</h2><p>Warehouse locations, delivery records and protected access information are shared privately.</p></div></div><form id="supply-unlock" class="stack supply-unlock"><label>Company password<input type="password" autocomplete="off" required placeholder="Enter company password"></label><button class="primary">Unlock supplies</button><div class="muted">Uses the existing Company Devices password. Locks after 15 minutes of inactivity or when you leave this tab.</div></form></section>`;
   if(regionId&&!region()){regionId='';warehouseId=''}if(warehouseId&&!warehouse())warehouseId='';if(ledgerWarehouse&&!ledgerLocations().some(w=>w.id===ledgerWarehouse))ledgerWarehouse='';
   return `<div class="supply-workspace">${metrics()}${sectionTabs()}${tab==='inventory'?breadcrumbs()+(warehouseId?warehouseView():regionId?locationCards():regionCards()):ledger()}</div>`;
@@ -236,7 +240,7 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
   const b=e.target.closest('[data-supply-action]');if(!b)return;resetTimer();
   const action=b.dataset.supplyAction,id=b.dataset.supplyId;
   try{
-   if(action==='lock'){lock();render()}
+   if(action==='lock'){if(workspaceLock)workspaceLock();else{lock();render()}}
    else if(action==='tab'){tab=id;search='';ledgerRegion=id==='inventory'?'':regionId;ledgerWarehouse=id==='inventory'?'':warehouseId;render()}
    else if(action==='home'){regionId='';warehouseId='';render()}
    else if(action==='region'){regionId=id;warehouseId='';render()}
@@ -289,5 +293,5 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
    else err.textContent=error.message;
   }finally{f.inert=false}
  });
- return {page,lock};
+ return {page,lock,connect,snapshot,closeDetails};
 }

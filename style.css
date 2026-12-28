@@ -368,3 +368,8 @@ aside .workspace strong{font-size:18px;line-height:1.25}
 .asset-section-heading span{color:#b0ccdf;font-size:12px}
 @media(max-width:1100px){.asset-overview-top{grid-template-columns:repeat(2,minmax(0,1fr))}.asset-private-grid{grid-template-columns:1fr}}
 @media(max-width:560px){.asset-overview-top{gap:9px}.asset-overview-top .overview-metric{padding:14px;min-height:114px}.asset-overview-top .overview-arrow{top:12px;right:12px}.asset-overview-top .overview-metric strong{font-size:25px}.asset-private-grid{padding:12px}.asset-detail{padding:12px}.asset-detail-cell strong{font-size:21px}.asset-region-breakdown{padding:0 12px 5px}}
+
+/* A single workspace lock remains accessible from every screen. */
+header .workspace-lock{margin-left:auto;align-self:center;white-space:nowrap;background:#17394d;color:#e3f5ff;border:1px solid #5c93af}
+header .workspace-lock:hover{background:#075d7d;border-color:#9de8ff}
+@media(max-width:560px){header .workspace-lock{font-size:11px;white-space:normal;max-width:110px}}

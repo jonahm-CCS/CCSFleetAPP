@@ -71,7 +71,7 @@ export function companyDevicesCsv(rows){
   ...rows.map(d=>csvColumns.map(([,key])=>csvCell(key==='status'?d.status:key==='Device ID #'?(d.fields[key]||'#'+d.id):key==='What Type of Tech?'?(d.fields[key]||'Device'):d.fields[key])).join(','))
  ].join('\r\n');
 }
-export async function unlock(key,request){
+export async function deviceAccess(key){
  const encoder=new TextEncoder();
  const password=await crypto.subtle.importKey('raw',encoder.encode(key),'PBKDF2',false,['deriveBits']);
  const material=new Uint8Array(await crypto.subtle.deriveBits({
@@ -79,13 +79,16 @@ export async function unlock(key,request){
  },password,512));
  // Only send the authentication half. The wrapping half stays in this browser.
  const proof=Array.from(material.slice(32),x=>x.toString(16).padStart(2,'0')).join('');
+ const wrapping=await crypto.subtle.importKey('raw',material.slice(0,32),'AES-GCM',false,['decrypt']);
+ material.fill(0);
+ async function open(request){
  const rows=await request({proof});
  const first=rows.find(row=>row.id===1);
  const [envelope,payload]=first.encrypted.split('.');
  const wrapped=Uint8Array.from(atob(envelope),c=>c.charCodeAt(0));
- const wrapping=await crypto.subtle.importKey('raw',material.slice(0,32),'AES-GCM',false,['decrypt']);
  const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:wrapped.slice(0,12)},wrapping,wrapped.slice(12));
  const aes=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt','encrypt']);
+ new Uint8Array(bytes).fill(0);
  const records=await Promise.all(rows.map(async ({encrypted,...row})=>{
   const raw=Uint8Array.from(atob(row.id===1?payload:encrypted),c=>c.charCodeAt(0));
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(0,12),additionalData:new TextEncoder().encode(String(row.id))},aes,raw.slice(12));
@@ -99,22 +102,29 @@ export async function unlock(key,request){
   return btoa(String.fromCharCode(...iv,...new Uint8Array(ciphertext)));
  }
  return {proof,records,encrypt};
+ }
+ return {proof,open};
 }
-export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers,endpoint}){
- let session,query='',filter='All devices',sortKey='',sortDirection='asc',timer,generation=0;
+export async function unlock(key,request){return (await deviceAccess(key)).open(request)}
+export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers,endpoint,workspaceLock=null,workspaceUnlocked=null}){
+ let session,query='',filter='All devices',sortKey='',sortDirection='asc',timer,generation=0,updatedAt=null;
  async function request(body){
   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!r.ok)throw Error(r.status===403?'Check your company password.':r.status===409?'Device records changed elsewhere. Lock and reopen to refresh.':'Device request failed. Please retry.');
   return r.json();
  }
+ function closeDetails(){if(small.querySelector('#device-detail')){if(small.open)small.close();small.replaceChildren()}}
+ async function connect(access){const id=++generation;const next=await access.open(request);if(id!==generation)throw Error('Session changed');if(session&&small.open&&small.querySelector('#device-detail'))throw Error('Finish editing before refreshing');session=next;updatedAt=new Date().toISOString();resetTimer()}
+ function snapshot(){return session?{records:session.records,updatedAt}:null}
  function lock(){
   generation++;
   clearTimeout(timer);
-  session=null;query='';filter='All devices';sortKey='';sortDirection='asc';
-  if(small.querySelector('#device-detail')){small.close();small.replaceChildren()}
+  session=null;updatedAt=null;query='';filter='All devices';sortKey='';sortDirection='asc';
+  closeDetails()
  }
  function resetTimer(){
   clearTimeout(timer);
+  if(workspaceLock)return;
   timer=setTimeout(()=>{lock();render()},15*60*1000);
  }
  function results(){return matchingDeviceRows(session.records,filter,query,sortKey,sortDirection)}
@@ -134,10 +144,11 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   <td><b style="color:${colors[status]}">${status}</b></td>${['Assigned User','Phone Number','Division','City and State','Date Assigned'].map(k=>`<td>${esc(f[k]||'—')}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="7">No matching devices. Try another search or select All devices.</td></tr>'}</tbody></table></div>`;
  }
  function page(){
+  if(!session&&workspaceLock)return `<section class="card"><div class="card-head"><div><h2>${workspaceUnlocked()?'Company devices unavailable':'Unlock asset workspace'}</h2><p>${workspaceUnlocked()?'Retry loading device inventory.':'One company password unlocks Overview, Devices and Supplies.'}</p></div><button class="primary" data-overview-unlock="true">${workspaceUnlocked()?'Retry inventory':'Unlock workspace'}</button></div></section>`;
   if(!session)return `<section class="card"><div class="card-head"><div><h2>Unlock company devices</h2><p>Contains private account details. Locks after 15 minutes of inactivity or when you leave this tab.</p></div></div>
   <form id="unlock-devices" class="stack" style="padding:22px;max-width:520px"><label>Company password<input type="password" autocomplete="off" required></label><button class="primary">Unlock devices</button></form></section>`;
   return `<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">${Object.entries(filters).map(([name,test])=>`<button class="stat" data-device-filter="${name}" aria-pressed="${filter===name}" style="color:${colors[name]||'#77d6ff'};border-color:currentColor;${filter===name?'outline:2px solid currentColor;outline-offset:2px':''}"><span class="stat-label" style="color:inherit">${name}</span><strong style="color:inherit">${session.records.filter(test).length}</strong></button>`).join('')}</div>
-  <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button type="button" id="device-export" title="Download matching devices without passwords or account credentials">Download CSV</button><button class="primary" id="device-add">+ Add device</button><button id="device-lock">Lock</button></div><div id="device-list">${list()}</div></section>`;
+  <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button type="button" id="device-export" title="Download matching devices without passwords or account credentials">Download CSV</button><button class="primary" id="device-add">+ Add device</button>${workspaceLock?'<button data-overview-unlock="true">Refresh</button>':''}<button id="device-lock">${workspaceLock?'Lock workspace':'Lock'}</button></div><div id="device-list">${list()}</div></section>`;
  }
  function editor(d){
   const current=session;
@@ -186,6 +197,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
     if(current!==session)return;
     if(d)Object.assign(d,result,{fields});
     else{current.records.unshift({...result,fields});query='';filter='All devices'}
+    updatedAt=new Date().toISOString();
     if(form.isConnected)small.close();
     render();
     const saved=d?'Device updated':'Device added';
@@ -219,7 +231,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
     try{
      const update=await request({proof:current.proof,id:d.id,version:d.version,status});
      if(current!==session)return;
-     Object.assign(d,update);
+     Object.assign(d,update);updatedAt=new Date().toISOString();
      if(small.open&&panel.isConnected)small.close();
      render();toast('Device marked '+status);
     }catch(err){toast(err.message)}finally{panel.inert=false}
@@ -234,7 +246,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   button.disabled=true;
   try{
    const next=await unlock(input.value,request);
-   if(id===generation){session=next;resetTimer();render()}
+   if(id===generation){session=next;updatedAt=new Date().toISOString();resetTimer();render()}
   }catch(err){toast(err.message)}finally{button.disabled=false;input.value=''}
  });
  content.addEventListener('input',e=>{
@@ -259,9 +271,9 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   if(row)details(session.records.find(d=>d.id===Number(row.dataset.device)));
   if(card){filter=card.dataset.deviceFilter;render()}
   if(e.target.id==='device-add')editor();
-  if(e.target.id==='device-lock'){lock();render()}
+  if(e.target.id==='device-lock'){if(workspaceLock)workspaceLock();else{lock();render()}}
  });
- return {page,lock};
+ return {page,lock,connect,snapshot,closeDetails};
 }
 
 export function deviceNotice(device,fields){
