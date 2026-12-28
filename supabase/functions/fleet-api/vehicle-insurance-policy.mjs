@@ -14,8 +14,8 @@ export function isRetiredInsuranceIssue(issue,uploads=[]){
  const source=issue.sourceId||uploads.find(u=>u.id===issue.uploadId)?.sourceId;
  return isRetiredInsuranceSource(source)&&['insurance','sourcePresence'].includes(issue.field);
 }
-export function applyVehicleInsurancePolicy({all,put,audit},at=new Date().toISOString()){
- const source=all('sources').find(s=>isRetiredInsuranceSource(s.id)),uploads=all('uploads');
+export function applyVehicleInsurancePolicy({all,put,audit,uploads=all('uploads')},at=new Date().toISOString()){
+ const source=all('sources').find(s=>isRetiredInsuranceSource(s.id));
  let retired=false,closed=0;
  if(source&&source.status!=='Retired'){
   put('sources',{...source,status:'Retired',retiredAt:source.retiredAt||at,retirementReason:RETIREMENT_REASON});

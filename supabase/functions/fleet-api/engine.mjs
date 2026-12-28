@@ -65,7 +65,9 @@ export async function handleFleet(state,path,method,b){
   }
   audit('Section upgrade',null,`${filled} CCS sections populated from explicit Fleet Sheet Service Level labels; other records left blank.`);
  });
- tx(()=>applyVehicleInsurancePolicy({all,put,audit}));
+ // The edge function persists the complete state atomically. Avoid cloning the
+ // large fleet document and historical uploads merely to evaluate roster policy.
+ applyVehicleInsurancePolicy({all,put,audit,uploads:state.records.uploads||[]});
  applyReviewPolicy({all,put,audit});
  const reconciliation=setupReconciliation({all,get,put,tx,audit,clean,ROOT});
  const syncPool=()=>syncServices({all,put,audit});syncPool();
