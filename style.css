@@ -377,3 +377,20 @@ header .workspace-lock:hover{background:#075d7d;border-color:#9de8ff}
 /* Registry-managed vehicle insurance is satisfied; driver insurance warnings retain their own styling. */
 body .overview-metric[data-gap="insurance-satisfied"]{border-color:#39a66a}
 body .overview-metric[data-gap="insurance-satisfied"] :is(strong,small){color:#137444}
+
+/* Company-wide value and inventory rollup: private inventories stay locked until authorized. */
+.asset-total-overview{margin:18px 0 22px;border:1px solid #55bfec;border-radius:12px;background:linear-gradient(125deg,#102c40,#142334 65%,#101f2e);color:#eaf7ff;padding:22px;box-shadow:0 0 22px #1098cd35}
+.asset-total-headline{display:flex;align-items:center;gap:28px;justify-content:space-between;flex-wrap:wrap}
+.asset-total-headline>div{min-width:0;flex:1 1 250px}
+.asset-total-label{display:block;font-size:13px;font-weight:700;letter-spacing:.045em;text-transform:uppercase;color:#a6d7ed;margin-bottom:9px}
+.asset-total-money,.asset-total-count>strong{display:block;font-weight:800;font-size:clamp(30px,4vw,54px);line-height:1.1;color:#edfbff;letter-spacing:-.035em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.asset-total-money{color:#83e6ff}
+.asset-total-headline p{font-size:12px;color:#bfd4e2;margin:9px 0 0}
+.asset-value-breakdown{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:20px}
+button.asset-value-component{display:flex;flex-direction:column;align-items:flex-start;text-align:left;white-space:normal;gap:7px;border:1px solid #365d72;background:#173348;color:#e9f6ff;min-width:0;padding:15px;box-shadow:none;border-radius:8px}
+button.asset-value-component:hover,button.asset-value-component:focus-visible{background:#1b425b;border-color:#69d7ff}
+.asset-value-component>span{font-size:13px;font-weight:700;color:#c0dce9}
+.asset-value-component>strong{font-size:clamp(22px,2.5vw,32px);font-variant-numeric:tabular-nums;color:#f1fbff;overflow-wrap:anywhere}
+.asset-value-component>small{font-size:12px;color:#bfd4e2;line-height:1.4}
+.asset-total-note{color:#b9cfdd;font-size:12px;line-height:1.5;margin:14px 0 0}
+@media(max-width:680px){.asset-total-overview{padding:16px}.asset-total-headline{gap:18px}.asset-value-breakdown{grid-template-columns:1fr}.asset-total-headline>div{flex-basis:100%}}

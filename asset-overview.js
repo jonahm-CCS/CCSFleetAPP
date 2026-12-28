@@ -32,6 +32,35 @@ export async function loadOverviewSummaries({loadDevices,loadSupplies}){
 }
 const fmtNumber=n=>Number(n).toLocaleString('en-US');
 const cash=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(cents/100);
+// Aggregate only loaded inventories. Fleet amounts are dollars; private modules use cents.
+export function totalAssetSummary(fleetValues,snapshot){
+ const fleetPriced=fleetValues.filter(v=>typeof v.amount==='number'&&Number.isFinite(v.amount)&&v.amount>=0);
+ const fleet={count:fleetValues.length,priced:fleetPriced.length,unpriced:fleetValues.length-fleetPriced.length,estimated:fleetPriced.filter(v=>v.estimated).length,valueCents:fleetPriced.reduce((sum,v)=>sum+Math.round(v.amount*100),0)};
+ const devices=snapshot?.devices??null,supplies=snapshot?.supplies??null;
+ return {fleet,devices,supplies,complete:!!devices&&!!supplies,
+  valueCents:fleet.valueCents+(devices?.valueCents??0)+(supplies?.value??0),
+  count:fleet.count+(devices?.total??0)+(supplies?.units??0),
+  pricedAssets:fleet.priced+(devices?.priced??0),
+  unpricedAssets:fleet.unpriced+(devices?.unpriced??0),
+  loadedModules:1+Number(!!devices)+Number(!!supplies)};
+}
+export function totalAssetCards(fleetValues,snapshot){
+ const a=totalAssetSummary(fleetValues,snapshot),{fleet:f,devices:d,supplies:s}=a;
+ const status=snapshot?'Unavailable':'Locked';
+ const detail=(name,value,note,attrs)=>`<button class="asset-value-component" ${attrs}><span>${name} ↗</span><strong>${value}</strong><small>${note}</small></button>`;
+ const missing=[!d?'devices':'',!s?'supplies':''].filter(Boolean).join(' and ');
+ const coverage=a.complete?'All 3 inventories loaded':`Partial · ${missing} ${snapshot?'unavailable':'locked'}`;
+ return `<section class="asset-total-overview" aria-label="Company-wide asset totals">
+ <div class="asset-total-headline"><div><span class="asset-total-label">${a.complete?'Total known asset value':'Known asset value · partial'}</span><strong class="asset-total-money">${cash(a.valueCents)}</strong><p>${coverage} · excludes unpriced assets and uncounted supplies</p></div>
+ <div class="asset-total-count"><span class="asset-total-label">${a.complete?'Tracked assets &amp; stock':'Loaded assets &amp; stock'}</span><strong>${fmtNumber(a.count)}</strong><p>Fleet records + device records + recorded supply units</p></div>
+ ${!a.complete?`<button class="primary" data-overview-unlock="true">${snapshot?'Refresh inventory':'Unlock full asset total'}</button>`:''}</div>
+ <div class="asset-value-breakdown">
+ ${detail('Fleet value',f.priced||!f.count?cash(f.valueCents):'Not priced',`${fmtNumber(f.count)} vehicles &amp; trailers · ${fmtNumber(f.estimated)} estimated${f.unpriced?' · '+fmtNumber(f.unpriced)+' unpriced':''}`,'data-gap="all" data-gap-area="*"')}
+ ${detail('Device value',d?(d.priced||!d.total?cash(d.valueCents):'Not priced'):status,d?`${fmtNumber(d.priced)} of ${fmtNumber(d.total)} records priced · ${fmtNumber(d.unpriced)} unpriced`:'Private inventory','data-nav="devices"')}
+ ${detail('Supply inventory value',s?cash(s.value):status,s?`${fmtNumber(s.units)} recorded units · ${fmtNumber(s.expected)} expected / not counted`:'Private inventory','data-nav="supplies"')}
+ </div><p class="asset-total-note">Combined recorded costs and estimates, not a market appraisal. Drivers and delivery history are not assets; disposed fleet records are excluded. Device counts include inactive records and may include multi-unit records.</p></section>`;
+}
+
 function cells(rows){return rows.map(([label,n,tone=''])=>`<div class="asset-detail-cell ${tone}"><span>${label}</span><strong>${n}</strong></div>`).join('')}
 export function protectedAssetCards(snapshot,esc){
  const d=snapshot?.devices,s=snapshot?.supplies;

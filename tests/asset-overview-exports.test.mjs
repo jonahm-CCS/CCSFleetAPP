@@ -52,3 +52,32 @@ test('unavailable private module is not represented as zero; locked summary rend
  const loaded=await loadOverviewSummaries({loadDevices:()=>[],loadSupplies:()=>{throw Error('Not authorized')}});
  assert.equal(loaded.devices.total,0);assert.equal(loaded.supplies,null);
 });
+
+test('company-wide asset total combines fleet dollars with device and supply cents exactly and counts recorded units',async()=>{
+ const {totalAssetSummary,totalAssetCards}=await import('../asset-overview.js');
+ const fleet=[{amount:20000.25,estimated:false},{amount:1250.50,estimated:true},{amount:null,estimated:true}];
+ const snapshot={devices:{total:91,priced:50,unpriced:41,valueCents:2224806},supplies:{units:12,value:8050,expected:20}};
+ const total=totalAssetSummary(fleet,snapshot);
+ assert.equal(total.complete,true);
+ assert.equal(total.valueCents,4357931);
+ assert.equal(total.count,106);
+ assert.equal(total.fleet.priced,2);
+ assert.equal(total.fleet.unpriced,1);
+ assert.equal(total.unpricedAssets,42);
+ const html=totalAssetCards(fleet,snapshot);
+ assert.match(html,/Total known asset value/);assert.match(html,/\$43,579\.31/);
+ assert.match(html,/50 of 91 records priced/);assert.match(html,/12 recorded units/);
+ assert.match(html,/data-nav="devices"/);assert.match(html,/data-nav="supplies"/);
+ assert.doesNotMatch(html,/Unlock full asset total/);
+});
+test('locked or unavailable private inventories never display their value as zero or present a full company total',async()=>{
+ const {totalAssetSummary,totalAssetCards}=await import('../asset-overview.js');
+ const fleet=[{amount:100,estimated:false}];
+ const locked=totalAssetSummary(fleet,null);
+ assert.equal(locked.complete,false);assert.equal(locked.count,1);assert.equal(locked.valueCents,10000);
+ const html=totalAssetCards(fleet,null);
+ assert.match(html,/Known asset value · partial/);assert.match(html,/devices and supplies locked/);assert.match(html,/Unlock full asset total/);
+ assert.doesNotMatch(html,/\$0\.00/);
+ const partial=totalAssetCards(fleet,{devices:null,supplies:{units:0,value:0,expected:16}});
+ assert.match(partial,/devices unavailable/);assert.match(partial,/Refresh inventory/);assert.match(partial,/\$0\.00/);
+});
