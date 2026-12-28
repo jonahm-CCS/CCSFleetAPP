@@ -1,3 +1,4 @@
+import {isRetiredInsuranceSource,RETIREMENT_REASON} from './vehicle-insurance-policy.mjs';
 import {matchExistingDrivers,usableDriver} from './driver-matching.mjs';
 import {descriptiveFields,currentEvidence} from './review-policy.mjs';
 import {Buffer} from 'node:buffer';
@@ -15,7 +16,8 @@ const fail=(m,status=400)=>{throw Object.assign(new Error(m),{status});};
 const now=()=>new Date().toISOString();
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
- for(const [id,c] of Object.entries(sourceTypes))if(!all('sources').some(s=>s.id===id))put('sources',{id,name:c.title,status:'Awaiting upload',rowCount:0,note:id==='cc'?'CC system export is used to check driver identity, role, VIN and plate.':'Source-specific monthly comparison.'});
+ const activeSourceTypes=Object.fromEntries(Object.entries(sourceTypes).filter(([id])=>!isRetiredInsuranceSource(id)));
+ for(const [id,c] of Object.entries(activeSourceTypes))if(!all('sources').some(s=>s.id===id))put('sources',{id,name:c.title,status:'Awaiting upload',rowCount:0,note:id==='cc'?'CC system export is used to check driver identity, role, VIN and plate.':'Source-specific monthly comparison.'});
  const vehicles=()=>all('vehicles').filter(v=>!v.mergedInto);
  const fingerprint=()=>hash({v:all('vehicles').map(v=>[v.id,v.version]),d:all('drivers').map(d=>[d.id,d.version]),ignored:all('ignoredDiscrepancies').map(i=>[i.id,i.active])});
  const findDrivers=f=>matchExistingDrivers(all('drivers'),f);
@@ -194,8 +196,9 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
  }
  async function preview({sourceId,filename,base64,overrides={},uploadId,initial=false,extractedText}){
   let upload;
+  if(isRetiredInsuranceSource(sourceId))fail(RETIREMENT_REASON,410);
   if(sourceId==='driverSystem')fail('The Driver Register is controlled only by the CC upload. Use CC data export.');
-  if(uploadId){upload=get('uploads',uploadId);if(upload.status==='Canceled')fail('This upload was canceled. Choose a new report.',409);if(upload.status==='Accepted')fail('This upload was already accepted. Upload the next report to compare again.',409);}
+  if(uploadId){upload=get('uploads',uploadId);if(isRetiredInsuranceSource(upload.sourceId))fail(RETIREMENT_REASON,410);if(upload.status==='Canceled')fail('This upload was canceled. Choose a new report.',409);if(upload.status==='Accepted')fail('This upload was already accepted. Upload the next report to compare again.',409);}
   else{
    if(initial){sourceId='cc';filename='data-export_2026-10-15T12-53-46.csv';const p=resolve(ROOT,'data/initial-cc-export.csv');if(!existsSync(p))fail('The supplied CC export is unavailable. Choose the CSV file.');base64=readFileSync(p).toString('base64');}
    if(!sourceTypes[sourceId]||typeof filename!=='string'||typeof base64!=='string')fail('Choose a source and a file.');const bytes=Buffer.from(base64,'base64');if(!bytes.length||bytes.length>30*1024*1024)fail('Source uploads must be between 1 byte and 30 MB.');
@@ -216,6 +219,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
  function publicPreview(u){return {automaticallyAccepted:!!u.automaticallyAccepted,automaticCount:u.rows.filter(r=>r.automatic).length,insuranceComparison:u.sourceId==='drivers'?compareInsurance(currentDrivers(),u.rows,u.overrides):undefined,id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,rows:u.rows,warnings:u.warnings,missingVehicleIds:u.missingVehicleIds,missingDriverIds:u.missingDriverIds,overrides:u.overrides,status:u.status};}
  const newDriver=f=>({id:randomUUID(),...Object.fromEntries(driverKeys.map(k=>[k,String(f[k]||'').trim()])),version:1,createdAt:now(),updatedAt:now()});
  function commit({uploadId,decisions={},confirmed}){
+  if(isRetiredInsuranceSource(get('uploads',uploadId).sourceId))fail(RETIREMENT_REASON,410);
   if(get('uploads',uploadId).sourceId==='driverSystem')fail('Only CC may maintain the Driver Register.');if(confirmed!==true)fail('Confirm the discrepancy review before saving.');const upload=get('uploads',uploadId);if(upload.status==='Canceled')fail('This upload was canceled.',409);if(upload.status==='Accepted')fail('Upload already accepted.',409);if(upload.fingerprint!==fingerprint())fail('Saved records changed after this preview. Click Recheck before confirming.',409);
   if(get('sources',upload.sourceId).pendingUploadId!==upload.id)fail('A newer upload exists for this source. Review the latest upload.',409);
   const counts={driversAdded:0,vehiclesAdded:0,changed:0,evidence:0,kept:0},driverTargets=new Map();
@@ -331,5 +335,5 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
   });
   return result;
  }
- return {preview,commit,cancelPending,publicPreview,sourceTypes,currentDrivers,insuranceReport,syncAssetCoverage,rememberIgnoredIssues};
+ return {preview,commit,cancelPending,publicPreview,sourceTypes:activeSourceTypes,currentDrivers,insuranceReport,syncAssetCoverage,rememberIgnoredIssues};
 }

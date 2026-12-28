@@ -1,3 +1,4 @@
+import {applyVehicleInsurancePolicy,vehicleInsuranceFields} from './vehicle-insurance-policy.mjs';
 import {eligibleForInspection,inspectionReminderPreview,queueInspectionReminder} from './inspection-reminders.mjs';
 import {importInspections} from './inspections.mjs';
 import {buildDriverReport} from './driver-report.mjs';
@@ -64,6 +65,7 @@ export async function handleFleet(state,path,method,b){
   }
   audit('Section upgrade',null,`${filled} CCS sections populated from explicit Fleet Sheet Service Level labels; other records left blank.`);
  });
+ tx(()=>applyVehicleInsurancePolicy({all,put,audit}));
  applyReviewPolicy({all,put,audit});
  const reconciliation=setupReconciliation({all,get,put,tx,audit,clean,ROOT});
  const syncPool=()=>syncServices({all,put,audit});syncPool();
@@ -96,7 +98,7 @@ export async function handleFleet(state,path,method,b){
  const send=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  const csvCell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
  async function run(){
-   if(path==='/api/bootstrap'&&method==='GET'){tx(()=>reconciliation.syncAssetCoverage());send(res,{inspectionExempt:all('vehicles').filter(v=>!eligibleForInspection(v)).map(v=>v.id),inspections:all('inspections').filter(i=>i.status!=='Needed'||eligibleForInspection(all('vehicles').find(v=>v.id===i.vehicleId))),driverIssues:all('driverIssues'),slackEvents:all('slackEvents').slice(-300).reverse(),slackConnection:all('slackConnection')[0]||null,driverLinkChecks:planDriverLinks(active(),reconciliation.currentDrivers()),insuranceComparison:reconciliation.insuranceReport(),token,vehicles:active().map(v=>({...v,assetType:assetTypeOf(v),samsaraExempt:assetTypeOf(v)==='Trailer'||v.samsaraExemption?.active===true,samsaraExemptionMode:assetTypeOf(v)==='Trailer'?'Trailer':v.samsaraExemption?.active===true?'Manual':'None'})),drivers:reconciliation.currentDrivers().map(driverWithFlags),archivedDrivers:all('drivers').filter(d=>d.archived).map(driverWithFlags),driverEvidence:all('driverEvidence'),assignmentEvidence:all('assignmentEvidence'),sourceTypes:reconciliation.sourceTypes,uploads:all('uploads').map(u=>({id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,acceptedAt:u.acceptedAt,status:u.status,storageAvailable:!!u.storagePath})),initialCCAvailable:false,sources:all('sources'),evidence:all('evidence'),issues:all('issues'),documents:all('documents').map(({base64,...d})=>d),audit:state.audit.slice(-300).reverse()});return;}
+   if(path==='/api/bootstrap'&&method==='GET'){tx(()=>reconciliation.syncAssetCoverage());send(res,{inspectionExempt:all('vehicles').filter(v=>!eligibleForInspection(v)).map(v=>v.id),inspections:all('inspections').filter(i=>i.status!=='Needed'||eligibleForInspection(all('vehicles').find(v=>v.id===i.vehicleId))),driverIssues:all('driverIssues'),slackEvents:all('slackEvents').slice(-300).reverse(),slackConnection:all('slackConnection')[0]||null,driverLinkChecks:planDriverLinks(active(),reconciliation.currentDrivers()),insuranceComparison:reconciliation.insuranceReport(),token,vehicles:active().map(v=>({...v,...vehicleInsuranceFields(v),assetType:assetTypeOf(v),samsaraExempt:assetTypeOf(v)==='Trailer'||v.samsaraExemption?.active===true,samsaraExemptionMode:assetTypeOf(v)==='Trailer'?'Trailer':v.samsaraExemption?.active===true?'Manual':'None'})),drivers:reconciliation.currentDrivers().map(driverWithFlags),archivedDrivers:all('drivers').filter(d=>d.archived).map(driverWithFlags),driverEvidence:all('driverEvidence'),assignmentEvidence:all('assignmentEvidence'),sourceTypes:reconciliation.sourceTypes,uploads:all('uploads').map(u=>({id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,acceptedAt:u.acceptedAt,status:u.status,storageAvailable:!!u.storagePath})),initialCCAvailable:false,sources:all('sources'),evidence:all('evidence'),issues:all('issues'),documents:all('documents').map(({base64,...d})=>d),audit:state.audit.slice(-300).reverse()});return;}
    const slackReview=path.match(/^\/api\/slack-events\/([^/]+)\/review$/);
    if(slackReview&&method==='POST'){
     const item=get('slackEvents',slackReview[1]);requireThat(item.status.startsWith('Needs'),'This notice is already resolved.',409);
