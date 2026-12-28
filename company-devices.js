@@ -1,4 +1,4 @@
-import {valueKeys,valuation,comparable,deviceValueCents,deviceValueSummary,valueMoney,retailerUrl,safePriceUrl} from './device-valuation.js?v=1';
+import {valueKeys,valuation,comparable,deviceValueCents,deviceValueSummary,valueMoney,retailerUrl,safePriceUrl,phoneValuationFromImei} from './device-valuation.js?v=2';
 const statuses=['Active','Inactive','Unknown'];
 const colors={Active:'#63dfa0',Inactive:'#ff9096',Unknown:'#ffd078'};
 const secret=k=>/\bPW$/i.test(k);
@@ -15,6 +15,7 @@ const filters={
 };
 const deviceColumns=[
  ['device','Device / ID'],
+ ['Device Model','Make / model'],
  ['status','Status'],
  ['Assigned User','Assigned user'],
  ['Phone Number','Phone'],
@@ -38,6 +39,7 @@ function deviceSortValue(d,key){
  if(key==='device')return displayDevice(d);
  if(key==='status')return d.status;
  if(key==='Estimated Value (USD)')return deviceValueCents(d.fields);
+ if(key==='Device Model')return valuation(d.fields)['Device Model']||null;
  const value=d.fields[key];
  if(key==='Date Assigned')return dateValue(value);
  if(key==='Phone Number')return blank(value)?null:phone(value)||null;
@@ -145,7 +147,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   return `<div style="padding:12px 20px">${filter} · ${rows.length} of ${session.records.length} · Estimated value of matching records: <b>${totals.priced?valueMoney(totals.valueCents):'Not priced'}</b> · ${totals.priced} priced, ${totals.unpriced} unpriced</div>
   <div class="table-wrap"><table><thead><tr>${deviceColumns.map(([key,title])=>`<th aria-sort="${sortKey===key?(sortDirection==='asc'?'ascending':'descending'):'none'}"><div class="column-controls"><button type="button" class="sort-button" data-device-sort="${esc(key)}" title="Sort ${title}">${title} <span aria-hidden="true">${sortKey===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</span></button></div></th>`).join('')}</tr></thead>
   <tbody>${rows.map(({id,status,fields:f})=>`<tr data-device="${id}" style="cursor:pointer"><td><button class="link">${esc(f['What Type of Tech?']||'Device')} · ${esc(f['Device ID #']||'#'+id)}</button></td>
-  <td><b style="color:${colors[status]}">${status}</b></td>${['Assigned User','Phone Number','Division','City and State','Date Assigned'].map(k=>`<td>${esc(f[k]||'—')}</td>`).join('')}<td>${esc(valueMoney(deviceValueCents(f)))}</td></tr>`).join('')||'<tr><td colspan="8">No matching devices. Try another search or select All devices.</td></tr>'}</tbody></table></div>`;
+  <td>${esc(valuation(f)['Device Model']||'Not identified')}</td><td><b style="color:${colors[status]}">${status}</b></td>${['Assigned User','Phone Number','Division','City and State','Date Assigned'].map(k=>`<td>${esc(f[k]||'—')}</td>`).join('')}<td>${esc(valueMoney(deviceValueCents(f)))}</td></tr>`).join('')||'<tr><td colspan="9">No matching devices. Try another search or select All devices.</td></tr>'}</tbody></table></div>`;
  }
  function page(){
   if(!session&&workspaceLock)return `<section class="card"><div class="card-head"><div><h2>${workspaceUnlocked()?'Company devices unavailable':'Unlock asset workspace'}</h2><p>${workspaceUnlocked()?'Retry loading device inventory.':'One company password unlocks Overview, Devices and Supplies.'}</p></div><button class="primary" data-overview-unlock="true">${workspaceUnlocked()?'Retry inventory':'Unlock workspace'}</button></div></section>`;
@@ -174,7 +176,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
     <h3>Device value · online price estimate</h3>
     <label>Manufacturer and exact model<input name="deviceModel" value="${esc(estimate['Device Model'])}" placeholder="e.g. iPhone 16 128 GB or Lenovo IdeaPad 3i"></label>
     <div class="actions"><button type="button" data-price-lookup="amazon">Look up on Amazon ↗</button><button type="button" data-price-lookup="web">Search other retailers ↗</button></div>
-    <p data-price-status class="muted">Enter the exact model, not an asset ID or serial number. Check the current listing and enter the comparable price. Known model prices may be suggested from dated research.</p>
+    <p data-price-status class="muted">Known phone models can be identified from an IMEI. Enter the exact model or use the IMEI lookup below. Compare the current listing and verify storage and condition.</p><button type="button" data-identify-imei>Identify model from IMEI</button>
     <label>Estimated value (USD, total for this record)<input name="estimateValue" type="number" min="0" max="1000000" step="0.01" value="${esc(estimate['Estimated Value (USD)'])}" placeholder="Not priced"></label>
     <label>Price source (HTTPS listing URL)<input name="priceSource" type="url" value="${esc(estimate['Price Source'])}" placeholder="https://…"></label>
     <label>Price checked<input name="priceDate" type="date" value="${esc(estimate['Price Checked'])}"></label>
@@ -187,6 +189,18 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   const form=small.querySelector('#device-detail');
   const modelInput=form.elements.deviceModel,valueInput=form.elements.estimateValue,sourceInput=form.elements.priceSource,dateInput=form.elements.priceDate,basisInput=form.elements.priceBasis;
   const priceStatus=form.querySelector('[data-price-status]');
+  let modelSource=estimate['Model Source']||'';
+  let detectedModel=estimate['Device Model']||'';
+  function identifyPhone(force=false){
+   if(form.elements.type?.value!=='Phone')return;
+   const quote=phoneValuationFromImei(form.elements.IMEI?.value);
+   if(!quote){if(force)priceStatus.textContent='No match in the local TAC catalog. Verify the 15-digit IMEI or enter the model manually.';return}
+   if(!force&&(modelInput.value.trim()||valueInput.value!==''))return;
+   modelInput.value=quote['Device Model'];detectedModel=modelInput.value;modelSource=quote['Model Source'];
+   valueInput.value=quote['Estimated Value (USD)'];sourceInput.value=quote['Price Source'];dateInput.value=quote['Price Checked'];basisInput.value=quote['Price Basis'];
+   priceStatus.textContent='Model identified from IMEI type allocation code. Amazon Renewed comparable added; verify storage and condition.';
+   updateLookup();
+  }
   function updateLookup(){
    const model=modelInput.value.trim();
    form.querySelectorAll('[data-price-lookup]').forEach(b=>b.disabled=!model);
@@ -197,7 +211,10 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
    else{valueInput.value='';sourceInput.value='';dateInput.value='';basisInput.value='';priceStatus.textContent='No verified stored comparable. Open Amazon or another retailer and enter the current price.';}
   }
   updateLookup();
-  modelInput.addEventListener('change',()=>{if(norm(modelInput.value)!==norm(estimate['Device Model']))applyComparable()});
+  form.querySelector('[data-identify-imei]').onclick=()=>identifyPhone(true);
+  form.elements.IMEI?.addEventListener('change',()=>identifyPhone());
+  form.elements.type?.addEventListener('change',()=>identifyPhone());
+  modelInput.addEventListener('change',()=>{if(norm(modelInput.value)!==norm(detectedModel)){modelSource='';detectedModel=modelInput.value;applyComparable()}});
   modelInput.addEventListener('input',updateLookup);
   form.querySelectorAll('[data-price-lookup]').forEach(button=>button.onclick=()=>{
    const url=retailerUrl(modelInput.value,button.dataset.priceLookup);
@@ -218,7 +235,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
    if(price&&(!model||!/^\d+(?:\.\d{1,2})?$/.test(price)||Number(price)>1000000)){error.textContent='Enter an exact device model and a valid estimated value.';return}
    if(source&&!safePriceUrl(source)){error.textContent='Enter a valid HTTPS price source URL.';return}
    if(!d&&!price&&!values.get('unpriced')){error.textContent='Look up the device cost, or confirm that this record should be saved unpriced.';return}
-   Object.assign(fields,{'Device Model':model,'Estimated Value (USD)':price?Number(price).toFixed(2):'','Price Source':price?source:'','Price Checked':price?(String(values.get('priceDate')||'')||new Date().toISOString().slice(0,10)):'','Price Basis':price?(String(values.get('priceBasis')||'').trim()||'User-entered estimate'):''});
+   Object.assign(fields,{'Device Model':model,'Model Source':model&&norm(model)===norm(detectedModel)?modelSource:'','Estimated Value (USD)':price?Number(price).toFixed(2):'','Price Source':price?source:'','Price Checked':price?(String(values.get('priceDate')||'')||new Date().toISOString().slice(0,10)):'','Price Basis':price?(String(values.get('priceBasis')||'').trim()||'User-entered estimate'):''});
    const identifiers=['Device ID #','Serial Number','IMEI','Phone Number'];
    if(!identifiers.some(k=>norm(fields[k]))){error.textContent='Enter a device ID, serial number, IMEI or phone number.';return}
    for(const k of identifiers.slice(0,3)){
@@ -247,7 +264,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   };
  }
  function details(d){
-  const estimate=valuation(d.fields), source=safePriceUrl(estimate['Price Source']);
+  const estimate=valuation(d.fields), source=safePriceUrl(estimate['Price Source']),modelSource=safePriceUrl(estimate['Model Source']);
   const user=norm(d.fields['Assigned User']);
   const matches=drivers().filter(x=>user&&norm(x.name)===user&&!x.mergedInto);
   showSmall('Device details',`<div id="device-detail" class="stack"><div><h3>${esc(d.fields['Assigned User']||'No assigned user')}</h3>
@@ -256,6 +273,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   <div style="display:flex;gap:8px;flex-wrap:wrap">${statuses.map(s=>`<button data-status-device="${s}" style="border-color:${colors[s]};color:${colors[s]}" ${s===d.status?'disabled':''}>${s}</button>`).join('')}</div>
   <h3>Device valuation</h3><div><strong>${esc(valueMoney(deviceValueCents(d.fields)))}</strong> · ${esc(estimate['Device Model']||'Model not recorded')}</div>
   <p class="muted">${esc(estimate['Price Basis']||'No comparable price recorded')}${estimate['Price Checked']?' · '+esc(estimate['Price Checked']):''}</p>
+  ${modelSource?`<a href="${esc(modelSource)}" target="_blank" rel="noopener noreferrer">Model identification (IMEI type code) ↗</a>`:''}
   ${source?`<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">View price source ↗</a>`:''}
   <h3>Device information</h3><dl style="display:grid;grid-template-columns:38% 1fr;gap:14px;overflow-wrap:anywhere">${Object.entries(d.fields).filter(([k])=>!valueKeys.includes(k)).map(([k,v])=>`<dt class="muted">${k==="Task"?"Initial task":esc(k)}</dt><dd style="margin:0">${v&&secret(k)?`<button data-reveal-device="${esc(k)}">Reveal</button><span></span>`:esc(v||'—')}</dd>`).join('')}</dl></div>`);
   const panel=small.querySelector('#device-detail');

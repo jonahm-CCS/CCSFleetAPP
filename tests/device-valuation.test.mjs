@@ -39,3 +39,18 @@ test('vehicle uploads are scoped to the opened vehicle and state cards remain sh
  assert.match(docs,/id="document-form"/);assert.match(docs,/Registration/);
  assert.match(app,/if\(f.id==='document-form'\)openVehicle\(b.vehicleId,'docs'\)/);
 });
+
+test('known phone IMEI TAC identifies exact model and dated comparable without sharing full IMEI',async()=>{
+ const {phoneModelFromImei,phoneValuationFromImei}=await import('../device-valuation.js');
+ const makeImei=tac=>{const base=tac+'000000';const sum=[...base].reduce((sum,x,i)=>{const n=Number(x)*(i%2?2:1);return sum+Math.floor(n/10)+n%10},0);return base+(10-sum%10)%10};
+ const imei=makeImei('35016850');
+ assert.equal(phoneModelFromImei(imei).model,'Apple iPhone 15');
+ assert.equal(phoneModelFromImei(imei).source,'https://swappa.com/imei/tac/35016850');
+ assert.equal(phoneValuationFromImei(imei)['Estimated Value (USD)'],'388.99');
+ assert.equal(deviceValueCents({'What Type of Tech?':'Phone',IMEI:imei}),38899);
+ assert.equal(phoneModelFromImei('35016850'),null);
+ assert.equal(phoneModelFromImei(makeImei('00000000')),null);
+ assert.equal(phoneModelFromImei(imei.slice(0,-1)+((+imei.slice(-1)+1)%10)),null);
+ assert.equal(deviceValueCents({'What Type of Tech?':'Phone',IMEI:imei,'Estimated Value (USD)':''}),null);
+ assert.equal(deviceValueCents({'What Type of Tech?':'Phone',IMEI:imei,'Estimated Value (USD)':'425.00'}),42500);
+});

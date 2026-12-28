@@ -1,4 +1,4 @@
-import {deviceValueSummary} from './device-valuation.js?v=1';
+import {deviceValueSummary} from './device-valuation.js?v=2';
 import {supplySummary} from './company-supplies.js?v=7';
 
 // Only aggregate counts and values leave the authenticated read workflows.
