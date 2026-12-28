@@ -163,3 +163,60 @@ test('Record Delivery opens with zero inventory and exposes destination and reci
  assert.match(ui,/No available inventory at this location/);
  assert.match(ui,/if\(!available\)small\.querySelector\('#supply-form button\[type=submit\]'\)\.disabled=true/);
 });
+test('receipt prices are editable, preserved in history, and become the next expected price',()=>{
+ const initial=create(),first=applySupplyOperation(initial,{...receive,receiptUnitCostCents:3000,quantity:2},when);
+ let item=first.items.find(i=>i.id==='can');
+ assert.equal(item.quantity,12);assert.equal(item.unitCostCents,3000);assert.equal(item.lastReceiptCostCents,3000);
+ assert.equal(item.inventoryValueCents,31000);assert.equal(first.movements[0].lines[0].expectedUnitCostCents,2500);
+ assert.equal(first.movements[0].lines[0].unitCostCents,3000);assert.equal(first.movements[0].lines[0].lineValueCents,6000);
+ const second=applySupplyOperation(first,{...receive,requestId:'receipt-second',quantity:3,receiptUnitCostCents:3500},when);
+ item=second.items.find(i=>i.id==='can');
+ assert.equal(item.inventoryValueCents,41500);assert.equal(item.unitCostCents,3500);assert.equal(item.lastReceiptCostCents,3500);
+ assert.equal(second.movements[1].lines[0].unitCostCents,3000);
+ assert.equal(second.movements[0].lines[0].expectedUnitCostCents,3000);
+ assert.equal(second.movements[0].lines[0].lineValueCents,10500);
+ assert.equal(supplySummary(second).value,43300);
+ assert.equal(applySupplyOperation(second,{...receive,requestId:'receipt-second',quantity:3,receiptUnitCostCents:3500},when),second);
+});
+test('legacy receipts retain current expected price and explicit zero-price receipts are valid',()=>{
+ const first=applySupplyOperation(create(),{...receive,quantity:2,unitCostCents:0},when);
+ assert.equal(first.items[0].unitCostCents,2500);assert.equal(first.items[0].inventoryValueCents,30000);
+ const second=applySupplyOperation(first,{...receive,quantity:1,requestId:'zero-price',receiptUnitCostCents:0},when);
+ assert.equal(second.items[0].unitCostCents,0);assert.equal(second.items[0].inventoryValueCents,30000);
+ for(const price of [-1,1.5,null,100000001]){
+  assert.throws(()=>applySupplyOperation(first,{...receive,requestId:'invalid-price',receiptUnitCostCents:price},when),SupplyError);
+ }
+});
+test('price changes do not reprice prior stock, deliveries or CCS transfers preserve exact allocated value',()=>{
+ let s=applySupplyOperation(create(),{...receive,quantity:2,receiptUnitCostCents:3000},when);
+ const before=supplySummary(s).value;
+ s.warehouses.find(w=>w.id==='office-one').address='100 Office Way';
+ const first=s;
+ s=applySupplyOperation(s,{...delivery,requestId:'priced-transfer',destinationType:'CCS location',destinationWarehouseId:'office-one',lines:[{itemId:'can',quantity:3}]},when);
+ const line=s.movements[0].lines[0],amount=Math.round(31000/12*3);
+ assert.equal(line.lineValueCents,amount);
+ assert.equal(supplySummary(s).value,before);
+ assert.equal(s.items.find(i=>i.id==='can').inventoryValueCents,31000-amount);
+ assert.equal(s.items.find(i=>i.id===line.destinationItemId).inventoryValueCents,amount);
+ assert.equal(s.items.find(i=>i.id==='can').unitCostCents,3000);
+ assert.equal(first.items.find(i=>i.id==='can').inventoryValueCents,31000);
+ const external=applySupplyOperation(s,{...delivery,requestId:'priced-external',lines:[{itemId:'can',quantity:1}]},when);
+ assert.equal(supplySummary(external).value,before-external.movements[0].lines[0].lineValueCents);
+ const csv=supplyDeliveryCsv([external.movements[0]],external.regions);
+ assert.ok(csv.includes((external.movements[0].lines[0].lineValueCents/100).toFixed(2)));
+});
+test('physical count correction preserves existing value and changes only the corrected quantity',()=>{
+ const initial=applySupplyOperation(create(),{...receive,quantity:2,receiptUnitCostCents:3000},when);
+ const same=applySupplyOperation(initial,{...common,action:'count',requestId:'reprice-estimate',itemId:'can',quantity:12,unitCostCents:4000,lowStock:2,note:'Update estimate'},when);
+ assert.equal(same.items[0].inventoryValueCents,31000);assert.equal(same.items[0].unitCostCents,4000);
+ const add=applySupplyOperation(same,{...common,action:'count',requestId:'count-add',itemId:'can',quantity:13,unitCostCents:4000,lowStock:2,note:'New count'},when);
+ assert.equal(add.items[0].inventoryValueCents,35000);
+});
+test('row Add stock is locked to one item and has an editable receipt price and live total',async()=>{
+ const fs=await import('node:fs/promises');
+ const ui=await fs.readFile(new URL('../company-supplies.js',import.meta.url),'utf8');
+ assert.match(ui,/const locked=item\?/);assert.match(ui,/type="hidden" name="itemId"/);
+ assert.match(ui,/dataset\.lockedItem=item\.id/);assert.match(ui,/op\.itemId=f\.dataset\.lockedItem\|\|v\.itemId/);
+ assert.match(ui,/Expected unit cost \(\$\) — editable/);assert.match(ui,/name=receiptCost/);
+ assert.match(ui,/Receipt total/);assert.match(ui,/updateReceiptTotal/);
+});

@@ -13,7 +13,14 @@ device records, passwords, or warehouse data in the public static repository.
   low-stock thresholds. Standard categories create zero-quantity expected placeholders
   at all current and future locations. Add Category lets employees choose only the
   current location or all locations. Existing stock and costs are preserved. Receipts
-  add stock; physical counts verify or correct stock.
+  add stock; physical counts verify or correct stock. A row’s Add Stock action is
+  locked to its item, pre-fills the last recorded expected purchase price, and
+  records actual receipt cost and total. New receipt prices become the location
+  item’s next estimate. On-hand value accumulates actual receipt cost without
+  repricing previously held stock; withdrawals allocate average on-hand cost,
+  and CCS transfers carry the allocated value to the receiving location. Existing
+  inventory without a separately tracked cost basis starts from its recorded
+  quantity times the current estimate.
 - A completed delivery specifies a property, another CCS warehouse or office, or a
   person or organization; a delivery/handoff address, optional receiving contact
   and phone, date, delivering employee, notes and item quantities. A CCS-to-CCS

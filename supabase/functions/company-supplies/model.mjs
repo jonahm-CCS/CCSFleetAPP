@@ -27,12 +27,16 @@ const encrypted=value=>{
  return value;
 };
 const warehouseFor=(state,id)=>lookup(state.warehouses,requireId(id,'location'),'Location');
+// Keep actual on-hand value separate from the latest expected purchase price.
+// Existing records without a cost basis inherit the current recorded quantity * estimate.
+const stockValue=item=>Number.isSafeInteger(item.inventoryValueCents)&&item.inventoryValueCents>=0?item.inventoryValueCents:item.quantity*item.unitCostCents;
+const releasedValue=(item,quantity)=>quantity===item.quantity?stockValue(item):Math.round(stockValue(item)/item.quantity*quantity);
 const sameCategory=(a,b)=>norm(a.name)===norm(b.name)&&norm(a.variant)===norm(b.variant);
 const existingCategoryItem=(state,locationId,category)=>state.items.find(i=>i.warehouseId===locationId&&sameCategory(i,category));
 function addCategoryPlaceholder(state,location,category,id=crypto.randomUUID(),now=new Date().toISOString()){
  const existing=existingCategoryItem(state,location.id,category);
  if(existing){if(category.id)existing.categoryId=category.id;return existing}
- const item={id,warehouseId:location.id,name:category.name,variant:category.variant,unitCostCents:category.unitCostCents,lowStock:category.lowStock,quantity:0,verified:false,placeholder:true,source:'Expected supply — awaiting first stock count',updatedAt:now};
+ const item={id,warehouseId:location.id,name:category.name,variant:category.variant,unitCostCents:category.unitCostCents,lowStock:category.lowStock,quantity:0,inventoryValueCents:0,verified:false,placeholder:true,source:'Expected supply — awaiting first stock count',updatedAt:now};
  if(category.id)item.categoryId=category.id;
  state.items.push(item);
  return item;
@@ -49,7 +53,7 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
  const state=structuredClone(previous);state.catalog=state.catalog||[];const whid=operation.warehouseId;
  const actor=()=>text(operation.actor,'name of person recording this movement',120);
  const movement=(entry)=>state.movements.unshift({id:requestId,createdAt:now,...entry});
- const itemLine=(item,quantity)=>({itemId:item.id,name:item.name,variant:item.variant,quantity,unitCostCents:item.unitCostCents});
+ const itemLine=(item,quantity,unitCostCents=item.unitCostCents,lineValueCents=quantity*unitCostCents)=>({itemId:item.id,name:item.name,variant:item.variant,quantity,unitCostCents,lineValueCents});
  if(operation.action==='warehouse'){
   const regionId=requireId(operation.regionId,'region');lookup(state.regions,regionId,'Region');
   const name=text(operation.name,'location name',120);
@@ -91,20 +95,29 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
   else{
    const name=text(operation.name,'supply name',120),variant=text(operation.variant,'size or variant',80,false);
    if(state.items.some(i=>i.warehouseId===whid&&norm(i.name)===norm(name)&&norm(i.variant)===norm(variant)))fail('This item already exists. Choose it to add stock.');
-   item={id:requestId,warehouseId:whid,name,variant,quantity:0,unitCostCents:integer(operation.unitCostCents,'unit cost',0,100000000),lowStock:integer(operation.lowStock,'low-stock threshold'),verified:true};
+   item={id:requestId,warehouseId:whid,name,variant,quantity:0,inventoryValueCents:0,unitCostCents:integer(operation.receiptUnitCostCents??operation.unitCostCents,'unit cost',0,100000000),lowStock:integer(operation.lowStock,'low-stock threshold'),verified:true};
    state.items.push(item);
   }
   if(item.quantity+quantity>1000000)fail('Quantity exceeds the supported inventory limit.');
+  // Explicit receipt cost is independent from the legacy hidden category cost field.
+  // Old clients receiving an existing item retain its expected cost.
+  const receiptPrice=operation.receiptUnitCostCents===undefined?item.unitCostCents:integer(operation.receiptUnitCostCents,'receipt unit cost',0,100000000);
+  const receiptDate=day(operation.date),expectedPrice=item.unitCostCents;
+  item.inventoryValueCents=stockValue(item)+quantity*receiptPrice;
   item.quantity+=quantity;item.placeholder=false;item.updatedAt=now;
-  movement({kind:'Receipt',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:actor(),date:day(operation.date),note:text(operation.note,'receipt notes',500,false),lines:[itemLine(item,quantity)]});
+  item.unitCostCents=receiptPrice;item.lastReceiptCostCents=receiptPrice;item.lastReceiptDate=receiptDate;item.lastReceiptId=requestId;
+  movement({kind:'Receipt',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:actor(),date:receiptDate,note:text(operation.note,'receipt notes',500,false),lines:[{...itemLine(item,quantity,receiptPrice),expectedUnitCostCents:expectedPrice}]});
  }else if(operation.action==='count'){
   const warehouse=warehouseFor(state,whid),item=itemFor(state,operation.itemId,whid);
   const quantity=integer(operation.quantity,'physical count');
-  const previousQuantity=item.quantity;
+  const previousQuantity=item.quantity,delta=quantity-previousQuantity,previousValue=stockValue(item);
+  const nextPrice=integer(operation.unitCostCents,'expected unit cost',0,100000000);
+  const valueChange=delta<0?-releasedValue(item,-delta):delta*nextPrice;
+  item.inventoryValueCents=previousValue+valueChange;
   item.quantity=quantity;item.verified=true;item.placeholder=false;item.updatedAt=now;
-  item.unitCostCents=integer(operation.unitCostCents,'unit cost',0,100000000);
+  item.unitCostCents=nextPrice;
   item.lowStock=integer(operation.lowStock,'low-stock threshold');
-  movement({kind:'Stock count',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:actor(),date:day(operation.date),note:text(operation.note,'count or correction reason',500,true),lines:[{...itemLine(item,quantity-previousQuantity),previousQuantity,newQuantity:quantity}]});
+  movement({kind:'Stock count',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:actor(),date:day(operation.date),note:text(operation.note,'count or correction reason',500,true),lines:[{...itemLine(item,delta,delta?Math.round(valueChange/delta):nextPrice,valueChange),previousQuantity,newQuantity:quantity}]});
  }else if(operation.action==='deliver'){
   const warehouse=warehouseFor(state,whid);
   const destinationType=operation.destinationType??'Property';
@@ -133,16 +146,17 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
   });
   const recordedLines=[];
   for(const {item,quantity} of lines){
-   const recorded=itemLine(item,quantity);
+   const amount=releasedValue(item,quantity),valueBefore=stockValue(item);
+   const recorded=itemLine(item,quantity,Math.round(amount/quantity),amount);
    if(destination){
     // A completed CCS-to-CCS delivery is a stock transfer; keep both sides atomic.
     const shared=item.categoryId?state.catalog.find(c=>c.id===item.categoryId):null;
     const target=addCategoryPlaceholder(state,destination,shared||{name:item.name,variant:item.variant,unitCostCents:item.unitCostCents,lowStock:item.lowStock},undefined,now);
     if(target.quantity+quantity>1000000)fail('Receiving location quantity exceeds the supported inventory limit.');
-    target.quantity+=quantity;target.placeholder=false;target.updatedAt=now;
+    target.inventoryValueCents=stockValue(target)+amount;target.quantity+=quantity;target.placeholder=false;target.updatedAt=now;
     recorded.destinationItemId=target.id;
    }
-   item.quantity-=quantity;item.updatedAt=now;recordedLines.push(recorded);
+   item.inventoryValueCents=valueBefore-amount;item.quantity-=quantity;item.updatedAt=now;recordedLines.push(recorded);
   }
   movement({kind:'Delivery',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,
    destinationType,destinationName,property:destinationName,destinationWarehouseId:destination?.id||null,
