@@ -54,6 +54,16 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
  const actor=()=>text(operation.actor,'name of person recording this movement',120);
  const movement=(entry)=>state.movements.unshift({id:requestId,createdAt:now,...entry});
  const itemLine=(item,quantity,unitCostCents=item.unitCostCents,lineValueCents=quantity*unitCostCents)=>({itemId:item.id,name:item.name,variant:item.variant,quantity,unitCostCents,lineValueCents});
+ function recordReceipt(warehouse,item,quantity){
+  if(item.quantity+quantity>1000000)fail('Quantity exceeds the supported inventory limit.');
+  // Old clients receiving an existing item retain its expected purchase price.
+  const receiptPrice=operation.receiptUnitCostCents===undefined?item.unitCostCents:integer(operation.receiptUnitCostCents,'receipt unit cost',0,100000000);
+  const receiptDate=day(operation.date),expectedPrice=item.unitCostCents,recordedBy=actor(),receiptNote=text(operation.note??'','receipt notes',500,false);
+  item.inventoryValueCents=stockValue(item)+quantity*receiptPrice;
+  item.quantity+=quantity;item.placeholder=false;item.updatedAt=now;
+  item.unitCostCents=receiptPrice;item.lastReceiptCostCents=receiptPrice;item.lastReceiptDate=receiptDate;item.lastReceiptId=requestId;
+  movement({kind:'Receipt',warehouseId:warehouse.id,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:recordedBy,date:receiptDate,note:receiptNote,lines:[{...itemLine(item,quantity,receiptPrice),expectedUnitCostCents:expectedPrice}]});
+ }
  if(operation.action==='warehouse'){
   const regionId=requireId(operation.regionId,'region');lookup(state.regions,regionId,'Region');
   const name=text(operation.name,'location name',120);
@@ -77,16 +87,24 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
   const warehouse=warehouseFor(state,whid),scope=operation.scope;
   if(!['location','all'].includes(scope))fail('Choose whether to add the category to this location or all locations.');
   const category={name:text(operation.name,'supply category name',120),variant:text(operation.variant,'size or variant',80,false),unitCostCents:integer(operation.unitCostCents,'unit cost',0,100000000),lowStock:integer(operation.lowStock,'low-stock threshold')};
+  const initialQuantity=integer(operation.initialQuantity??0,'starting quantity',0);
+  let currentItem;
   if(scope==='location'){
    if(existingCategoryItem(state,warehouse.id,category))fail('This supply category already exists at this location.',409);
    const shared=state.catalog.find(c=>sameCategory(c,category));
-   addCategoryPlaceholder(state,warehouse,shared||category,requestId,now);
+   currentItem=addCategoryPlaceholder(state,warehouse,shared||category,requestId,now);
   }else{
    let shared=state.catalog.find(c=>sameCategory(c,category));
    if(shared&&state.warehouses.every(w=>existingCategoryItem(state,w.id,shared)))fail('This standard category already exists at every location.',409);
    if(!shared){shared={...category,id:requestId};state.catalog.push(shared)}
-   for(const location of state.warehouses)addCategoryPlaceholder(state,location,shared,undefined,now);
+   for(const location of state.warehouses){
+    const item=addCategoryPlaceholder(state,location,shared,undefined,now);
+    if(location.id===warehouse.id)currentItem=item;
+   }
   }
+  // The category and any initial receipt share one revision-checked saved operation.
+  // All other locations remain zero-quantity placeholders.
+  if(initialQuantity>0)recordReceipt(warehouse,currentItem,initialQuantity);
  }else if(operation.action==='receive'){
   const warehouse=warehouseFor(state,whid);
   const quantity=integer(operation.quantity,'quantity',1);
@@ -98,15 +116,7 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
    item={id:requestId,warehouseId:whid,name,variant,quantity:0,inventoryValueCents:0,unitCostCents:integer(operation.receiptUnitCostCents??operation.unitCostCents,'unit cost',0,100000000),lowStock:integer(operation.lowStock,'low-stock threshold'),verified:true};
    state.items.push(item);
   }
-  if(item.quantity+quantity>1000000)fail('Quantity exceeds the supported inventory limit.');
-  // Explicit receipt cost is independent from the legacy hidden category cost field.
-  // Old clients receiving an existing item retain its expected cost.
-  const receiptPrice=operation.receiptUnitCostCents===undefined?item.unitCostCents:integer(operation.receiptUnitCostCents,'receipt unit cost',0,100000000);
-  const receiptDate=day(operation.date),expectedPrice=item.unitCostCents;
-  item.inventoryValueCents=stockValue(item)+quantity*receiptPrice;
-  item.quantity+=quantity;item.placeholder=false;item.updatedAt=now;
-  item.unitCostCents=receiptPrice;item.lastReceiptCostCents=receiptPrice;item.lastReceiptDate=receiptDate;item.lastReceiptId=requestId;
-  movement({kind:'Receipt',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:actor(),date:receiptDate,note:text(operation.note,'receipt notes',500,false),lines:[{...itemLine(item,quantity,receiptPrice),expectedUnitCostCents:expectedPrice}]});
+  recordReceipt(warehouse,item,quantity);
  }else if(operation.action==='count'){
   const warehouse=warehouseFor(state,whid),item=itemFor(state,operation.itemId,whid);
   const quantity=integer(operation.quantity,'physical count');

@@ -114,7 +114,7 @@ test('receiving and delivering supplies works from office locations and expected
 test('supply-category UI exposes explicit local and global scope and allows office inventory',async()=>{
  const fs=await import('node:fs/promises');
  const ui=await fs.readFile(new URL('../company-supplies.js',import.meta.url),'utf8');
- assert.match(ui,/Add supply category/);
+ assert.match(ui,/Create a new supply category/);
  assert.match(ui,/name="scope"/);
  assert.match(ui,/All warehouses and offices \(including future locations\)/);
  assert.match(ui,/Office supplies/);
@@ -219,4 +219,39 @@ test('row Add stock is locked to one item and has an editable receipt price and 
  assert.match(ui,/dataset\.lockedItem=item\.id/);assert.match(ui,/op\.itemId=f\.dataset\.lockedItem\|\|v\.itemId/);
  assert.match(ui,/Expected unit cost \(\$\) — editable/);assert.match(ui,/name=receiptCost/);
  assert.match(ui,/Receipt total/);assert.match(ui,/updateReceiptTotal/);
+});
+test('one operation creates a global category and records starting stock only at the selected location',()=>{
+ const initial=create();
+ const op={...newCategory,initialQuantity:7,receiptUnitCostCents:1100,actor:'Test receiver',date:'2026-12-28',note:'First purchase'};
+ const s=applySupplyOperation(initial,op,when);
+ const records=s.items.filter(i=>i.categoryId===newCategory.requestId);
+ assert.equal(records.length,2);
+ const local=records.find(i=>i.warehouseId==='warehouse-one'),office=records.find(i=>i.warehouseId==='office-one');
+ assert.equal(local.quantity,7);assert.equal(local.inventoryValueCents,7700);assert.equal(local.unitCostCents,1100);
+ assert.equal(office.quantity,0);assert.equal(office.placeholder,true);assert.equal(office.unitCostCents,newCategory.unitCostCents);
+ assert.equal(s.movements.length,1);assert.equal(s.movements[0].kind,'Receipt');assert.equal(s.movements[0].lines[0].itemId,local.id);assert.equal(s.movements[0].lines[0].lineValueCents,7700);
+ assert.equal(initial.items.length,2);assert.equal(initial.movements.length,0);
+ assert.equal(applySupplyOperation(s,op,when),s);
+});
+test('new local category can be created with zero starting stock and without receipt details',()=>{
+ const initial=create();
+ const s=applySupplyOperation(initial,{...newCategory,scope:'location',initialQuantity:0},when);
+ assert.equal(s.items.at(-1).quantity,0);assert.equal(s.items.at(-1).placeholder,true);assert.equal(s.catalog.length,0);assert.equal(s.movements.length,0);
+});
+test('invalid initial receipt rejects the whole category and leaves existing inventory intact',()=>{
+ const initial=create();
+ assert.throws(()=>applySupplyOperation(initial,{...newCategory,initialQuantity:5,receiptUnitCostCents:1100,date:'2026-12-28'},when),SupplyError);
+ assert.throws(()=>applySupplyOperation(initial,{...newCategory,initialQuantity:-1},when),SupplyError);
+ assert.equal(initial.items.length,2);assert.equal(initial.movements.length,0);
+});
+test('warehouse inventory has one Add Supplies action for both categories and receipts',async()=>{
+ const fs=await import('node:fs/promises');
+ const ui=await fs.readFile(new URL('../company-supplies.js',import.meta.url),'utf8');
+ assert.match(ui,/button\('\+ Add supplies','receive',w\.id,true\)/);
+ assert.doesNotMatch(ui,/button\('\+ Add category'/);
+ assert.match(ui,/Create a new supply category/);
+ assert.match(ui,/Starting quantity at this location/);
+ assert.match(ui,/name="scope"/);
+ assert.match(ui,/op\.action='category';op\.scope=v\.scope;op\.initialQuantity=op\.quantity/);
+ assert.match(ui,/dataset\.lockedItem=item\.id/);
 });

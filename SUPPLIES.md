@@ -11,8 +11,10 @@ device records, passwords, or warehouse data in the public static repository.
   phone numbers, and encrypted access notes.
 - Warehouses and offices have item/variant records, integer stock quantities, unit cost, and
   low-stock thresholds. Standard categories create zero-quantity expected placeholders
-  at all current and future locations. Add Category lets employees choose only the
-  current location or all locations. Existing stock and costs are preserved. Receipts
+  at all current and future locations. The combined Add Supplies action lets employees either receive an existing
+  item or create a category for the current location or all locations, optionally
+  receiving starting stock at the current location in the same save. Existing
+  stock and costs are preserved. Receipts
   add stock; physical counts verify or correct stock. A row’s Add Stock action is
   locked to its item, pre-fills the last recorded expected purchase price, and
   records actual receipt cost and total. New receipt prices become the location
