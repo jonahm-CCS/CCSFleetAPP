@@ -9,15 +9,18 @@ device records, passwords, or warehouse data in the public static repository.
 
 - Regions contain warehouse and office locations; each location has a name, address,
   phone numbers, and encrypted access notes.
-- Warehouses have item/variant records, integer stock quantities, unit cost, and
-  low-stock thresholds. Receipts add stock; physical counts verify or correct stock.
+- Warehouses and offices have item/variant records, integer stock quantities, unit cost, and
+  low-stock thresholds. Standard categories create zero-quantity expected placeholders
+  at all current and future locations. Add Category lets employees choose only the
+  current location or all locations. Existing stock and costs are preserved. Receipts
+  add stock; physical counts verify or correct stock.
 - A completed delivery specifies a property, full delivery address, date, recorder,
   optional notes, and one or more item quantities. Inventory decreases and the
   delivery record is appended in the same revision-checked save.
 - Deliveries can be searched, filtered by region, opened, and exported to CSV.
   Receipts and stock counts remain visible under Stock activity.
-- Opening balances should be physically verified. An empty warehouse has no recorded
-  inventory; do not treat it as a confirmed zero-stock location.
+- Opening balances should be physically verified. An expected placeholder has no verified
+  inventory; do not treat it as a confirmed zero-stock item.
 
 ## Data protection and deployment
 

@@ -26,7 +26,17 @@ const encrypted=value=>{
  if(typeof value!=='string'||value.length>12000||value&&!/^v1\.[A-Za-z0-9+/=]+$/.test(value))fail('Invalid encrypted access information.');
  return value;
 };
-const warehouseFor=(state,id)=>lookup(state.warehouses,requireId(id,'warehouse'),'Warehouse');
+const warehouseFor=(state,id)=>lookup(state.warehouses,requireId(id,'location'),'Location');
+const sameCategory=(a,b)=>norm(a.name)===norm(b.name)&&norm(a.variant)===norm(b.variant);
+const existingCategoryItem=(state,locationId,category)=>state.items.find(i=>i.warehouseId===locationId&&sameCategory(i,category));
+function addCategoryPlaceholder(state,location,category,id=crypto.randomUUID(),now=new Date().toISOString()){
+ const existing=existingCategoryItem(state,location.id,category);
+ if(existing){if(category.id)existing.categoryId=category.id;return existing}
+ const item={id,warehouseId:location.id,name:category.name,variant:category.variant,unitCostCents:category.unitCostCents,lowStock:category.lowStock,quantity:0,verified:false,placeholder:true,source:'Expected supply — awaiting first stock count',updatedAt:now};
+ if(category.id)item.categoryId=category.id;
+ state.items.push(item);
+ return item;
+}
 const itemFor=(state,id,warehouseId)=>{
  const item=lookup(state.items,requireId(id,'supply'),'Supply');
  if(item.warehouseId!==warehouseId)fail('Choose a supply from this warehouse.');
@@ -36,7 +46,7 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
  if(!operation||typeof operation!=='object'||Array.isArray(operation))fail('Invalid supply request.');
  const requestId=requireId(operation.requestId,'request ID');
  if((previous.operations||[]).includes(requestId))return previous;
- const state=structuredClone(previous);const whid=operation.warehouseId;
+ const state=structuredClone(previous);state.catalog=state.catalog||[];const whid=operation.warehouseId;
  const actor=()=>text(operation.actor,'name of person recording this movement',120);
  const movement=(entry)=>state.movements.unshift({id:requestId,createdAt:now,...entry});
  const itemLine=(item,quantity)=>({itemId:item.id,name:item.name,variant:item.variant,quantity,unitCostCents:item.unitCostCents});
@@ -49,16 +59,32 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
   const access=encrypted(operation.access);
   const existing=operation.warehouseId?warehouseFor(state,operation.warehouseId):null;
   if(state.warehouses.some(w=>w.id!==existing?.id&&w.regionId===regionId&&norm(w.name)===norm(name)))fail('A location with this name already exists in this region.',409);
-  if(existing&&existing.kind!==kind&&state.items.some(i=>i.warehouseId===existing.id))fail('A location with inventory cannot be changed to an office.');
   if(existing)Object.assign(existing,{regionId,name,kind,address,phones,access,updatedAt:now});
-  else state.warehouses.push({id:requestId,regionId,name,kind,address,phones,access,updatedAt:now});
+  else{
+   const location={id:requestId,regionId,name,kind,address,phones,access,updatedAt:now};
+   state.warehouses.push(location);
+   for(const category of state.catalog)addCategoryPlaceholder(state,location,category,undefined,now);
+  }
  }else if(operation.action==='region'){
   const name=text(operation.name,'region name',100);
   if(state.regions.some(r=>norm(r.name)===norm(name)))fail('This region already exists.',409);
   state.regions.push({id:requestId,name});
+ }else if(operation.action==='category'){
+  const warehouse=warehouseFor(state,whid),scope=operation.scope;
+  if(!['location','all'].includes(scope))fail('Choose whether to add the category to this location or all locations.');
+  const category={name:text(operation.name,'supply category name',120),variant:text(operation.variant,'size or variant',80,false),unitCostCents:integer(operation.unitCostCents,'unit cost',0,100000000),lowStock:integer(operation.lowStock,'low-stock threshold')};
+  if(scope==='location'){
+   if(existingCategoryItem(state,warehouse.id,category))fail('This supply category already exists at this location.',409);
+   const shared=state.catalog.find(c=>sameCategory(c,category));
+   addCategoryPlaceholder(state,warehouse,shared||category,requestId,now);
+  }else{
+   let shared=state.catalog.find(c=>sameCategory(c,category));
+   if(shared&&state.warehouses.every(w=>existingCategoryItem(state,w.id,shared)))fail('This standard category already exists at every location.',409);
+   if(!shared){shared={...category,id:requestId};state.catalog.push(shared)}
+   for(const location of state.warehouses)addCategoryPlaceholder(state,location,shared,undefined,now);
+  }
  }else if(operation.action==='receive'){
   const warehouse=warehouseFor(state,whid);
-  if(warehouse.kind!=='Warehouse')fail('Select a warehouse.');
   const quantity=integer(operation.quantity,'quantity',1);
   let item;
   if(operation.itemId)item=itemFor(state,operation.itemId,whid);
@@ -69,19 +95,18 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
    state.items.push(item);
   }
   if(item.quantity+quantity>1000000)fail('Quantity exceeds the supported inventory limit.');
-  item.quantity+=quantity;item.updatedAt=now;
+  item.quantity+=quantity;item.placeholder=false;item.updatedAt=now;
   movement({kind:'Receipt',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:actor(),date:day(operation.date),note:text(operation.note,'receipt notes',500,false),lines:[itemLine(item,quantity)]});
  }else if(operation.action==='count'){
   const warehouse=warehouseFor(state,whid),item=itemFor(state,operation.itemId,whid);
   const quantity=integer(operation.quantity,'physical count');
   const previousQuantity=item.quantity;
-  item.quantity=quantity;item.verified=true;item.updatedAt=now;
+  item.quantity=quantity;item.verified=true;item.placeholder=false;item.updatedAt=now;
   item.unitCostCents=integer(operation.unitCostCents,'unit cost',0,100000000);
   item.lowStock=integer(operation.lowStock,'low-stock threshold');
   movement({kind:'Stock count',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:actor(),date:day(operation.date),note:text(operation.note,'count or correction reason',500,true),lines:[{...itemLine(item,quantity-previousQuantity),previousQuantity,newQuantity:quantity}]});
  }else if(operation.action==='deliver'){
   const warehouse=warehouseFor(state,whid);
-  if(warehouse.kind!=='Warehouse')fail('Select a warehouse.');
   const property=text(operation.property,'property name',180),address=text(operation.address,'delivery address',500);
   const date=day(operation.date),person=actor(),note=text(operation.note,'delivery notes',500,false);
   if(!Array.isArray(operation.lines)||!operation.lines.length||operation.lines.length>200)fail('Select at least one supply and quantity.');

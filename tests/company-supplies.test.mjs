@@ -34,7 +34,7 @@ test('new items, location restrictions, physical count and duplicate checking',(
  const add={...common,action:'receive',requestId:'new-bags',itemId:'',name:'Bags',variant:'XL',quantity:4,unitCostCents:1500,lowStock:1};
  s=applySupplyOperation(s,add,when);assert.equal(s.items[2].quantity,4);
  assert.throws(()=>applySupplyOperation(s,{...add,requestId:'duplicate'},when),SupplyError);
- assert.throws(()=>applySupplyOperation(s,{...add,requestId:'in-office',warehouseId:'office-one'},when),SupplyError);
+ const office=applySupplyOperation(s,{...add,requestId:'in-office',warehouseId:'office-one'},when);assert.equal(office.items.at(-1).warehouseId,'office-one');assert.equal(office.items.at(-1).quantity,4);
  s=applySupplyOperation(s,{...common,action:'count',requestId:'physical-count',itemId:'can',quantity:8,unitCostCents:2600,lowStock:3,note:'Physical verification'},when);
  assert.equal(s.items[0].quantity,8);assert.equal(s.items[0].verified,true);assert.equal(s.movements[0].lines[0].quantity,-2);
  assert.equal(s.movements[0].lines[0].previousQuantity,10);
@@ -73,4 +73,50 @@ test('Company Supplies is wired into Fleet navigation and clears its session on 
  assert.match(app,/if\(page!=='supplies'\)supplies\.lock\(\)/);
  assert.match(app,/API_BASE\.replace\('fleet-api','company-supplies'\)/);
  assert.match(html,/company-supplies\.css/);
+});
+const newCategory={action:'category',requestId:'shared-gloves',warehouseId:'warehouse-one',name:'Gloves',variant:'Large',unitCostCents:1000,lowStock:4,scope:'all'};
+test('standard categories create zero-unit placeholders for every warehouse and office, including future locations',()=>{
+ let s=applySupplyOperation(create(),newCategory,when);
+ assert.equal(s.catalog.length,1);
+ assert.equal(s.items.filter(i=>i.categoryId==='shared-gloves').length,2);
+ assert.ok(s.items.filter(i=>i.categoryId==='shared-gloves').every(i=>i.quantity===0&&i.placeholder&&!i.verified));
+ assert.equal(supplySummary(s).expected,2);
+ assert.equal(supplySummary(s).low,0);
+ s=applySupplyOperation(s,{action:'warehouse',requestId:'new-location',regionId:'region-one',kind:'Warehouse',name:'Future warehouse',address:'',phones:'',access:''},when);
+ assert.equal(s.items.filter(i=>i.categoryId==='shared-gloves').length,3);
+ assert.equal(s.items.find(i=>i.warehouseId==='new-location').quantity,0);
+});
+test('a location-only category stays local and cannot duplicate an existing item',()=>{
+ const s=applySupplyOperation(create(),{...newCategory,scope:'location'},when);
+ assert.equal(s.catalog.length,0);
+ assert.equal(s.items.filter(i=>i.name==='Gloves').length,1);
+ assert.equal(s.items.at(-1).warehouseId,'warehouse-one');
+ assert.throws(()=>applySupplyOperation(s,{...newCategory,scope:'location',requestId:'dup-gloves'},when),SupplyError);
+});
+test('global category promotion preserves existing quantities, costs, IDs and movement history',()=>{
+ const initial=create();
+ const s=applySupplyOperation(initial,{...newCategory,name:'trash CAN',variant:'',unitCostCents:9999,requestId:'standard-can'},when);
+ const old=s.items.find(i=>i.id==='can');
+ assert.equal(old.quantity,10);assert.equal(old.unitCostCents,2500);assert.equal(old.categoryId,'standard-can');
+ assert.equal(s.items.filter(i=>i.categoryId==='standard-can').length,2);
+ assert.equal(s.items.find(i=>i.warehouseId==='office-one').quantity,0);
+ assert.deepEqual(s.movements,initial.movements);
+ assert.equal(applySupplyOperation(s,{...newCategory,name:'trash CAN',variant:'',unitCostCents:9999,requestId:'standard-can'},when),s);
+});
+test('receiving and delivering supplies works from office locations and expected placeholders become counted stock',()=>{
+ let s=applySupplyOperation(create(),newCategory,when);
+ const item=s.items.find(i=>i.warehouseId==='office-one');
+ s=applySupplyOperation(s,{...common,action:'receive',requestId:'office-receipt',warehouseId:'office-one',itemId:item.id,quantity:5},when);
+ const received=s.items.find(i=>i.id===item.id);assert.equal(received.placeholder,false);assert.equal(received.quantity,5);
+ s=applySupplyOperation(s,{...delivery,requestId:'office-delivery',warehouseId:'office-one',lines:[{itemId:item.id,quantity:2}]},when);
+ assert.equal(s.items.find(i=>i.id===item.id).quantity,3);assert.equal(s.movements[0].warehouseName,'Test office');
+});
+test('supply-category UI exposes explicit local and global scope and allows office inventory',async()=>{
+ const fs=await import('node:fs/promises');
+ const ui=await fs.readFile(new URL('../company-supplies.js',import.meta.url),'utf8');
+ assert.match(ui,/Add supply category/);
+ assert.match(ui,/name="scope"/);
+ assert.match(ui,/All warehouses and offices \(including future locations\)/);
+ assert.match(ui,/Office supplies/);
+ assert.doesNotMatch(ui,/if\(w\.kind!=='Warehouse'\)return details/);
 });
