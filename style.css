@@ -315,3 +315,25 @@ button.badge.multiple-driver-report:hover,button.badge.multiple-driver-report:fo
 .multiple-driver-table{margin-top:15px}
 .multiple-driver-table table{min-width:680px}
 .multiple-driver-table td small{display:block;margin-top:4px}
+
+/* Asset navigation: related vehicle registries grouped without changing their routes. */
+#nav .nav-group{display:grid;gap:4px;border:1px solid #3d728a;border-radius:9px;background:#102433aa;padding:7px 5px 5px;margin:3px 0}
+#nav .nav-group-title{color:#b0def0;font-size:11px;font-weight:700;letter-spacing:.25px;line-height:1.4;padding:2px 8px 5px}
+#nav .nav-group button{width:100%;padding:10px 8px;gap:8px;min-width:0}
+#nav .nav-group button .nav-icon{flex-shrink:0;width:20px}
+#nav .nav-group button.active{box-shadow:inset 0 0 9px #00d5ff52,0 0 6px #44dfff80}
+aside .workspace strong{font-size:18px;line-height:1.25}
+@media(max-width:1100px){#nav .nav-group button{font-size:12px;padding:9px 6px;gap:5px}#nav .nav-group-title{padding-left:6px}aside .workspace strong{font-size:17px}}
+@media(max-width:760px){#nav{align-items:center}#nav .nav-group{display:grid;grid-template-columns:max-content max-content;gap:2px;flex-shrink:0;padding:3px;margin:0}#nav .nav-group-title{grid-column:1/-1;font-size:9px;padding:1px 5px 2px}#nav .nav-group button{font-size:11px;padding:6px 8px;white-space:nowrap}}
+
+/* All enhanced select fields have a persistent, clickable dropdown affordance. */
+.search-picker .search-picker-control{position:relative;display:block;min-width:0}
+.search-picker .search-picker-input{padding-right:46px!important;border-color:#42677f}
+.search-picker .search-picker-toggle{position:absolute;top:1px;right:1px;bottom:1px;width:38px;min-width:38px;display:flex;align-items:center;justify-content:center;padding:0;border:0;border-left:1px solid #41637b;border-radius:0 5px 5px 0;background:#1a354b;color:#9ceaff!important;cursor:pointer;box-shadow:none}
+.search-picker .search-picker-toggle:hover{background:#204963;box-shadow:none}
+.search-picker .search-picker-toggle:disabled{opacity:.5;cursor:not-allowed}
+.search-picker-chevron{display:block;width:9px;height:9px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s ease}
+.search-picker-open .search-picker-chevron{transform:translateY(2px) rotate(225deg)}
+.search-picker-open .search-picker-toggle{background:#1c4b65}
+.search-picker .search-picker-input:focus-visible{outline:2px solid #4bc7ed;outline-offset:1px}
+.search-picker .search-picker-options{border-color:#5587a1}

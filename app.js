@@ -127,7 +127,8 @@ function nav(p){if(p!==page)recordedCrashesOnly=false;registryAssetScope='vehicl
 function render(){
  if(page!=='devices')devices.lock();
  if(page!=='supplies')supplies.lock();
- $('#nav').innerHTML=navs.map(([p,i,n])=>`<button data-nav="${p}" class="${p===page?'active':''}"><span class="nav-icon">${i}</span>${n}</button>`).join('');$('#title').textContent=navs.find(n=>n[0]===page)?.[2]||'Vehicle register';content.innerHTML=({overview,inventory,devices:devices.page,supplies:supplies.page,review,sources,drivers:driversPage,slack:slackPage,activity}[page]||overview)();renderArchiveQueue();
+ const renderNavButton=([p,i,n])=>`<button data-nav="${p}" class="${p===page?'active':''}" ${p===page?'aria-current="page"':''}><span class="nav-icon">${i}</span>${n}</button>`;
+ $('#nav').innerHTML=navs.map(entry=>entry[0]==='inventory'?`<div class="nav-group" role="group" aria-labelledby="nav-company-vehicles-title"><div id="nav-company-vehicles-title" class="nav-group-title">Company Vehicles</div>${navs.filter(([key])=>key==='inventory'||key==='drivers').map(renderNavButton).join('')}</div>`:entry[0]==='drivers'?'':renderNavButton(entry)).join('');$('#title').textContent=navs.find(n=>n[0]===page)?.[2]||'Vehicle register';content.innerHTML=({overview,inventory,devices:devices.page,supplies:supplies.page,review,sources,drivers:driversPage,slack:slackPage,activity}[page]||overview)();renderArchiveQueue();
 }
 function stat(name,n,note,icon,action,amber=false){return `<button class="stat ${amber?'amber':''}" data-stat="${action}"><span class="stat-icon">${icon}</span><span class="stat-label">${name}</span><strong>${n}</strong><small>${note}</small></button>`;}
 function overview(){
