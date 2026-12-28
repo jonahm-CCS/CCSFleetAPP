@@ -88,7 +88,9 @@ export async function parseSource(sourceId,filename,buffer,extractedText){
  }else if(sourceId==='bancorp')for(const sheet of sheets)for(const {raw,row} of mappedRows(sheet,['VIN/Serial Number'])){if(!raw['VIN/Serial Number'])continue;const parts=raw['Asset Description'].split(' ');rows.push(vehicleRow(raw,{vin:raw['VIN/Serial Number'],plate:raw['Plate Number'],plateState:raw['Plate State'],registrationExpiry:isoDate(raw['Plate Expiration Date']),ownership:'Bancorp, Lease',year:parts.shift(),make:parts.shift(),model:parts.join(' ')},`${sheet.name} row ${row}`));}
  else if(sourceId==='moventum')for(const sheet of sheets){
   const billing=mappedRows(sheet,['VIN','Lease Id','Lease Length']);
-  for(const {raw,row} of billing.length?billing:mappedRows(sheet,['VIN','Unit'])){
+  // Inventory export includes service-only accounts and Driver State, but no lease length or plate fields.
+  const inventory=mappedRows(sheet,['VIN','Lease Id','Vehicle Status','Months In Service']);
+  for(const {raw,row} of billing.length?billing:inventory.length?inventory:mappedRows(sheet,['VIN','Unit'])){
    if(!raw.VIN||norm(raw.VIN).toUpperCase()==='VIN')continue;
    const {Driver,...safe}=raw,isBilling=Object.hasOwn(raw,'Lease Id'),serviceOnly=/service/i.test(raw['Vehicle Status']||'')||/^services$/i.test(raw['Lease Type']||'');
    const date=value=>isoDate(norm(value).split(/\s+/)[0]);
