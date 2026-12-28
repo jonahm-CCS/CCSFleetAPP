@@ -1,3 +1,4 @@
+import {valueKeys,valuation,comparable,deviceValueCents,deviceValueSummary,valueMoney,retailerUrl,safePriceUrl} from './device-valuation.js?v=1';
 const statuses=['Active','Inactive','Unknown'];
 const colors={Active:'#63dfa0',Inactive:'#ff9096',Unknown:'#ffd078'};
 const secret=k=>/\bPW$/i.test(k);
@@ -9,7 +10,8 @@ const filters={
  Phones:d=>d.fields['What Type of Tech?']==='Phone',
  Computers:d=>d.fields['What Type of Tech?']==='Computer',
  'Type missing':d=>!d.fields['What Type of Tech?'],
- 'No assigned user':d=>!norm(d.fields['Assigned User'])
+ 'No assigned user':d=>!norm(d.fields['Assigned User']),
+ 'Unpriced':d=>deviceValueCents(d.fields)===null
 };
 const deviceColumns=[
  ['device','Device / ID'],
@@ -18,7 +20,8 @@ const deviceColumns=[
  ['Phone Number','Phone'],
  ['Division','Division'],
  ['City and State','City and state'],
- ['Date Assigned','Assigned']
+ ['Date Assigned','Assigned'],
+ ['Estimated Value (USD)','Est. value']
 ];
 const displayDevice=d=>[d.fields['What Type of Tech?']||'Device',d.fields['Device ID #']||'#'+d.id].join(' · ');
 const blank=value=>!norm(value)||/^(?:n\/?a|unknown|—|-)$/i.test(String(value).trim());
@@ -34,6 +37,7 @@ function dateValue(value){
 function deviceSortValue(d,key){
  if(key==='device')return displayDevice(d);
  if(key==='status')return d.status;
+ if(key==='Estimated Value (USD)')return deviceValueCents(d.fields);
  const value=d.fields[key];
  if(key==='Date Assigned')return dateValue(value);
  if(key==='Phone Number')return blank(value)?null:phone(value)||null;
@@ -42,7 +46,7 @@ function deviceSortValue(d,key){
 export function matchingDeviceRows(records,filter='All devices',query='',sortKey='',direction='asc'){
  const term=norm(query),digits=phone(query);
  const results=records.filter(d=>filters[filter](d)&&(
-  Object.entries(d.fields).some(([k,v])=>!secret(k)&&norm(v).includes(term))||
+  Object.entries({...d.fields,...valuation(d.fields)}).some(([k,v])=>!secret(k)&&norm(v).includes(term))||
   (digits.length>=3&&!/[a-z]/i.test(query)&&phone(d.fields['Phone Number']).includes(digits))));
  if(!deviceColumns.some(([key])=>key===sortKey))return results;
  return results.sort((a,b)=>{
@@ -57,7 +61,7 @@ const csvColumns=[
  ['Device Type','What Type of Tech?'],['Device ID','Device ID #'],['Status','status'],
  ['Assigned User','Assigned User'],['Phone Number','Phone Number'],['Division','Division'],
  ['City and State','City and State'],['Date Assigned','Date Assigned'],
- ['IMEI','IMEI'],['Serial Number','Serial Number'],['Electronic Issued','ELECTRONIC ISSUED']
+ ['IMEI','IMEI'],['Serial Number','Serial Number'],['Electronic Issued','ELECTRONIC ISSUED'],...valueKeys.map(k=>[k,k])
 ];
 function csvCell(value){
  let text=String(value??'');
@@ -68,7 +72,7 @@ function csvCell(value){
 export function companyDevicesCsv(rows){
  return '\uFEFF'+[
   csvColumns.map(([label])=>csvCell(label)).join(','),
-  ...rows.map(d=>csvColumns.map(([,key])=>csvCell(key==='status'?d.status:key==='Device ID #'?(d.fields[key]||'#'+d.id):key==='What Type of Tech?'?(d.fields[key]||'Device'):d.fields[key])).join(','))
+  ...rows.map(d=>csvColumns.map(([,key])=>csvCell(key==='status'?d.status:key==='Device ID #'?(d.fields[key]||'#'+d.id):key==='What Type of Tech?'?(d.fields[key]||'Device'):valueKeys.includes(key)?valuation(d.fields)[key]:d.fields[key])).join(','))
  ].join('\r\n');
 }
 export async function deviceAccess(key){
@@ -137,23 +141,24 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   toast(`Exported ${rows.length} matching devices.`);
  }
  function list(){
-  const rows=results();
-  return `<div style="padding:12px 20px">${filter} · ${rows.length} of ${session.records.length}</div>
+  const rows=results(), totals=deviceValueSummary(rows);
+  return `<div style="padding:12px 20px">${filter} · ${rows.length} of ${session.records.length} · Estimated value of matching records: <b>${totals.priced?valueMoney(totals.valueCents):'Not priced'}</b> · ${totals.priced} priced, ${totals.unpriced} unpriced</div>
   <div class="table-wrap"><table><thead><tr>${deviceColumns.map(([key,title])=>`<th aria-sort="${sortKey===key?(sortDirection==='asc'?'ascending':'descending'):'none'}"><div class="column-controls"><button type="button" class="sort-button" data-device-sort="${esc(key)}" title="Sort ${title}">${title} <span aria-hidden="true">${sortKey===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</span></button></div></th>`).join('')}</tr></thead>
   <tbody>${rows.map(({id,status,fields:f})=>`<tr data-device="${id}" style="cursor:pointer"><td><button class="link">${esc(f['What Type of Tech?']||'Device')} · ${esc(f['Device ID #']||'#'+id)}</button></td>
-  <td><b style="color:${colors[status]}">${status}</b></td>${['Assigned User','Phone Number','Division','City and State','Date Assigned'].map(k=>`<td>${esc(f[k]||'—')}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="7">No matching devices. Try another search or select All devices.</td></tr>'}</tbody></table></div>`;
+  <td><b style="color:${colors[status]}">${status}</b></td>${['Assigned User','Phone Number','Division','City and State','Date Assigned'].map(k=>`<td>${esc(f[k]||'—')}</td>`).join('')}<td>${esc(valueMoney(deviceValueCents(f)))}</td></tr>`).join('')||'<tr><td colspan="8">No matching devices. Try another search or select All devices.</td></tr>'}</tbody></table></div>`;
  }
  function page(){
   if(!session&&workspaceLock)return `<section class="card"><div class="card-head"><div><h2>${workspaceUnlocked()?'Company devices unavailable':'Unlock asset workspace'}</h2><p>${workspaceUnlocked()?'Retry loading device inventory.':'One company password unlocks Overview, Devices and Supplies.'}</p></div><button class="primary" data-overview-unlock="true">${workspaceUnlocked()?'Retry inventory':'Unlock workspace'}</button></div></section>`;
   if(!session)return `<section class="card"><div class="card-head"><div><h2>Unlock company devices</h2><p>Contains private account details. Locks after 15 minutes of inactivity or when you leave this tab.</p></div></div>
   <form id="unlock-devices" class="stack" style="padding:22px;max-width:520px"><label>Company password<input type="password" autocomplete="off" required></label><button class="primary">Unlock devices</button></form></section>`;
   return `<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">${Object.entries(filters).map(([name,test])=>`<button class="stat" data-device-filter="${name}" aria-pressed="${filter===name}" style="color:${colors[name]||'#77d6ff'};border-color:currentColor;${filter===name?'outline:2px solid currentColor;outline-offset:2px':''}"><span class="stat-label" style="color:inherit">${name}</span><strong style="color:inherit">${session.records.filter(test).length}</strong></button>`).join('')}</div>
-  <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button type="button" id="device-export" title="Download matching devices without passwords or account credentials">Download CSV</button><button class="primary" id="device-add">+ Add device</button>${workspaceLock?'<button data-overview-unlock="true">Refresh</button>':''}<button id="device-lock">${workspaceLock?'Lock workspace':'Lock'}</button></div><div id="device-list">${list()}</div></section>`;
+  <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, model, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button type="button" id="device-export" title="Download matching devices without passwords or account credentials">Download CSV</button><button class="primary" id="device-add">+ Add device</button>${workspaceLock?'<button data-overview-unlock="true">Refresh</button>':''}<button id="device-lock">${workspaceLock?'Lock workspace':'Lock'}</button></div><div id="device-list">${list()}</div></section>`;
  }
  function editor(d){
   const current=session;
   const original=d?.fields||{};
-  const keys=Object.keys(current.records[0].fields).filter(k=>k!=='Task');
+  const keys=[...new Set([...Object.keys(current.records[0]?.fields||{}),...Object.keys(original)])].filter(k=>k!=='Task'&&!valueKeys.includes(k));
+  const estimate=valuation(original);
   const choices=(values,value)=>values.map(x=>`<option ${x===value?'selected':''}>${x}</option>`).join('');
   const labels={'What Type of Tech?':'Device type','Images':'Images (links or references)','ELECTRONIC ISSUED':'Electronic issued','Date Assigned':'Date assigned','ICloud Email':'iCloud email'};
   const inputs=keys.map(k=>{
@@ -165,10 +170,40 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   showSmall(d?'Edit device':'Add device',`<form id="device-detail" autocomplete="off" class="stack">
    <label>Status<select name="status">${choices(statuses,d?.status||'Unknown')}</select></label>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:16px">${inputs}</div>
+   <section class="stack" style="border:1px solid #487991;border-radius:10px;padding:14px">
+    <h3>Device value · online price estimate</h3>
+    <label>Manufacturer and exact model<input name="deviceModel" value="${esc(estimate['Device Model'])}" placeholder="e.g. iPhone 16 128 GB or Lenovo IdeaPad 3i"></label>
+    <div class="actions"><button type="button" data-price-lookup="amazon">Look up on Amazon ↗</button><button type="button" data-price-lookup="web">Search other retailers ↗</button></div>
+    <p data-price-status class="muted">Enter the exact model, not an asset ID or serial number. Check the current listing and enter the comparable price. Known model prices may be suggested from dated research.</p>
+    <label>Estimated value (USD, total for this record)<input name="estimateValue" type="number" min="0" max="1000000" step="0.01" value="${esc(estimate['Estimated Value (USD)'])}" placeholder="Not priced"></label>
+    <label>Price source (HTTPS listing URL)<input name="priceSource" type="url" value="${esc(estimate['Price Source'])}" placeholder="https://…"></label>
+    <label>Price checked<input name="priceDate" type="date" value="${esc(estimate['Price Checked'])}"></label>
+    <label>Price basis / condition<input name="priceBasis" value="${esc(estimate['Price Basis'])}" placeholder="New replacement price, refurbished comparable, etc."></label>
+    ${d?'':'<label style="display:flex;align-items:center;gap:10px"><input type="checkbox" name="unpriced" style="width:auto">Save unpriced if model or cost is not known</label>'}
+   </section>
    <datalist id="device-drivers">${drivers().map(x=>`<option value="${esc(x.name)}"></option>`).join('')}</datalist>
    <div role="alert" style="color:#ff9096"></div>
    <div style="display:flex;gap:10px"><button type="button" data-cancel-device>Cancel</button><button type="submit" class="primary" style="flex:1">${d?'Save changes':'Add device'}</button></div></form>`);
   const form=small.querySelector('#device-detail');
+  const modelInput=form.elements.deviceModel,valueInput=form.elements.estimateValue,sourceInput=form.elements.priceSource,dateInput=form.elements.priceDate,basisInput=form.elements.priceBasis;
+  const priceStatus=form.querySelector('[data-price-status]');
+  function updateLookup(){
+   const model=modelInput.value.trim();
+   form.querySelectorAll('[data-price-lookup]').forEach(b=>b.disabled=!model);
+  }
+  function applyComparable(){
+   const quote=comparable(modelInput.value);
+   if(quote){valueInput.value=quote['Estimated Value (USD)'];sourceInput.value=quote['Price Source'];dateInput.value=quote['Price Checked'];basisInput.value=quote['Price Basis'];priceStatus.textContent='Dated comparable found. Check current price and configuration on Amazon before saving.';}
+   else{valueInput.value='';sourceInput.value='';dateInput.value='';basisInput.value='';priceStatus.textContent='No verified stored comparable. Open Amazon or another retailer and enter the current price.';}
+  }
+  updateLookup();
+  modelInput.addEventListener('change',()=>{if(norm(modelInput.value)!==norm(estimate['Device Model']))applyComparable()});
+  modelInput.addEventListener('input',updateLookup);
+  form.querySelectorAll('[data-price-lookup]').forEach(button=>button.onclick=()=>{
+   const url=retailerUrl(modelInput.value,button.dataset.priceLookup);
+   if(url){window.open(url,'_blank','noopener,noreferrer');priceStatus.textContent='Compare the exact model and condition, then enter the listing price and paste the source URL.';}
+  });
+  valueInput.addEventListener('input',()=>{dateInput.value=new Date().toLocaleDateString('en-CA');if(basisInput.value===estimate['Price Basis']||basisInput.value.includes('comparable'))basisInput.value='User-entered comparable price';});
   form.oninput=resetTimer;
   form.querySelector('[data-cancel-device]').onclick=()=>d?details(d):small.close();
   form.onsubmit=async event=>{
@@ -176,9 +211,14 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
    if(current!==session||form.inert)return;
    resetTimer();
    const values=new FormData(form),status=values.get('status');
-   const fields={Task:original.Task??({Active:':white_check_mark:',Inactive:':no_entry_sign:'}[status]||'')};
+   const fields={...original,Task:original.Task??({Active:':white_check_mark:',Inactive:':no_entry_sign:'}[status]||'')};
    for(const k of keys)fields[k]=values.get(k==='What Type of Tech?'?'type':k);
    const error=form.querySelector('[role=alert]');
+   const price=String(values.get('estimateValue')||'').trim(),model=String(values.get('deviceModel')||'').trim(),source=String(values.get('priceSource')||'').trim();
+   if(price&&(!model||!/^\d+(?:\.\d{1,2})?$/.test(price)||Number(price)>1000000)){error.textContent='Enter an exact device model and a valid estimated value.';return}
+   if(source&&!safePriceUrl(source)){error.textContent='Enter a valid HTTPS price source URL.';return}
+   if(!d&&!price&&!values.get('unpriced')){error.textContent='Look up the device cost, or confirm that this record should be saved unpriced.';return}
+   Object.assign(fields,{'Device Model':model,'Estimated Value (USD)':price?Number(price).toFixed(2):'','Price Source':price?source:'','Price Checked':price?(String(values.get('priceDate')||'')||new Date().toISOString().slice(0,10)):'','Price Basis':price?(String(values.get('priceBasis')||'').trim()||'User-entered estimate'):''});
    const identifiers=['Device ID #','Serial Number','IMEI','Phone Number'];
    if(!identifiers.some(k=>norm(fields[k]))){error.textContent='Enter a device ID, serial number, IMEI or phone number.';return}
    for(const k of identifiers.slice(0,3)){
@@ -207,13 +247,17 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   };
  }
  function details(d){
+  const estimate=valuation(d.fields), source=safePriceUrl(estimate['Price Source']);
   const user=norm(d.fields['Assigned User']);
   const matches=drivers().filter(x=>user&&norm(x.name)===user&&!x.mergedInto);
   showSmall('Device details',`<div id="device-detail" class="stack"><div><h3>${esc(d.fields['Assigned User']||'No assigned user')}</h3>
   ${matches.length===1?`<button class="link" data-edit-driver="${esc(matches[0].id)}">Open driver record →</button>`:''}</div>
   <button class="primary" data-edit-device>Edit device</button><div>Current status · <b style="color:${colors[d.status]}">${d.status}</b></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">${statuses.map(s=>`<button data-status-device="${s}" style="border-color:${colors[s]};color:${colors[s]}" ${s===d.status?'disabled':''}>${s}</button>`).join('')}</div>
-  <h3>Device information</h3><dl style="display:grid;grid-template-columns:38% 1fr;gap:14px;overflow-wrap:anywhere">${Object.entries(d.fields).map(([k,v])=>`<dt class="muted">${k==="Task"?"Initial task":esc(k)}</dt><dd style="margin:0">${v&&secret(k)?`<button data-reveal-device="${esc(k)}">Reveal</button><span></span>`:esc(v||'—')}</dd>`).join('')}</dl></div>`);
+  <h3>Device valuation</h3><div><strong>${esc(valueMoney(deviceValueCents(d.fields)))}</strong> · ${esc(estimate['Device Model']||'Model not recorded')}</div>
+  <p class="muted">${esc(estimate['Price Basis']||'No comparable price recorded')}${estimate['Price Checked']?' · '+esc(estimate['Price Checked']):''}</p>
+  ${source?`<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">View price source ↗</a>`:''}
+  <h3>Device information</h3><dl style="display:grid;grid-template-columns:38% 1fr;gap:14px;overflow-wrap:anywhere">${Object.entries(d.fields).filter(([k])=>!valueKeys.includes(k)).map(([k,v])=>`<dt class="muted">${k==="Task"?"Initial task":esc(k)}</dt><dd style="margin:0">${v&&secret(k)?`<button data-reveal-device="${esc(k)}">Reveal</button><span></span>`:esc(v||'—')}</dd>`).join('')}</dl></div>`);
   const panel=small.querySelector('#device-detail');
   panel.onclick=async e=>{
    resetTimer();
