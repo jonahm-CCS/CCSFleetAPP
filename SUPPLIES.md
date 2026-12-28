@@ -14,9 +14,13 @@ device records, passwords, or warehouse data in the public static repository.
   at all current and future locations. Add Category lets employees choose only the
   current location or all locations. Existing stock and costs are preserved. Receipts
   add stock; physical counts verify or correct stock.
-- A completed delivery specifies a property, full delivery address, date, recorder,
-  optional notes, and one or more item quantities. Inventory decreases and the
-  delivery record is appended in the same revision-checked save.
+- A completed delivery specifies a property, another CCS warehouse or office, or a
+  person or organization; a delivery/handoff address, optional receiving contact
+  and phone, date, delivering employee, notes and item quantities. A CCS-to-CCS
+  delivery atomically both deducts and receives stock. External deliveries only
+  deduct stock. The delivery record is appended in the same revision-checked save.
+  The form remains accessible with zero stock, but cannot record a completed
+  delivery until some supplies are available.
 - Deliveries can be searched, filtered by region, opened, and exported to CSV.
   Receipts and stock counts remain visible under Stock activity.
 - Opening balances should be physically verified. An expected placeholder has no verified

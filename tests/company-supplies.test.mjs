@@ -120,3 +120,46 @@ test('supply-category UI exposes explicit local and global scope and allows offi
  assert.match(ui,/Office supplies/);
  assert.doesNotMatch(ui,/if\(w\.kind!=='Warehouse'\)return details/);
 });
+test('property delivery records a destination and receiving contact',()=>{
+ const s=applySupplyOperation(create(),{...delivery,destinationType:'Property',destinationName:'Example Apartments',property:undefined,recipient:'Property manager',contactPhone:'555-0100'},when);
+ const m=s.movements[0];assert.equal(m.destinationType,'Property');assert.equal(m.destinationName,'Example Apartments');assert.equal(m.property,'Example Apartments');assert.equal(m.recipient,'Property manager');assert.equal(m.contactPhone,'555-0100');assert.equal(m.address,delivery.address);
+ const csv=supplyDeliveryCsv([m],s.regions);
+ assert.ok(csv.includes('"Destination type"'));assert.ok(csv.includes('"Receiving contact"'));assert.ok(csv.includes('"Property manager"'));assert.ok(csv.includes('"555-0100"'));
+});
+test('person handoff can identify a recipient and records a handoff location',()=>{
+ const s=applySupplyOperation(create(),{...delivery,requestId:'person-handoff',destinationType:'Person / other',destinationName:'Team member',address:'Meet at local office'},when);
+ const m=s.movements[0];assert.equal(m.destinationName,'Team member');assert.equal(m.recipient,'Team member');assert.equal(m.address,'Meet at local office');assert.equal(m.destinationWarehouseId,null);
+});
+test('CCS transfer atomically deducts and receives stock, preserving company-wide quantity',()=>{
+ let before=create();
+ before.warehouses.find(w=>w.id==='office-one').address='100 Office Way';
+ before=applySupplyOperation(before,{...newCategory,name:'Trash can',variant:'',requestId:'standard-can'},when);
+ const beforeUnits=supplySummary(before).units;
+ const transfer={...delivery,requestId:'internal-transfer',destinationType:'CCS location',destinationWarehouseId:'office-one',address:'',recipient:'Receiving manager',lines:[{itemId:'can',quantity:3},{itemId:'vest',quantity:2}]};
+ const s=applySupplyOperation(before,transfer,when);
+ const m=s.movements[0];assert.equal(m.destinationType,'CCS location');assert.equal(m.destinationName,'Test office');assert.equal(m.destinationWarehouseId,'office-one');assert.equal(m.address,'100 Office Way');assert.equal(m.recipient,'Receiving manager');
+ assert.equal(s.items.find(i=>i.id==='can').quantity,7);
+ assert.equal(s.items.find(i=>i.id===m.lines[0].destinationItemId).quantity,3);
+ assert.equal(s.items.find(i=>i.id===m.lines[1].destinationItemId).quantity,2);
+ assert.equal(s.items.find(i=>i.id===m.lines[0].destinationItemId).placeholder,false);
+ assert.equal(supplySummary(s).units,beforeUnits);
+ assert.equal(applySupplyOperation(s,transfer,when),s);
+});
+test('invalid transfers and empty-stock deliveries cannot change balances',()=>{
+ const before=create();
+ for(const extra of [{destinationWarehouseId:'warehouse-one'},{destinationWarehouseId:'nonexistent'},{destinationWarehouseId:'office-one',address:''},{destinationWarehouseId:'office-one',lines:[{itemId:'vest',quantity:4}]}]){
+  assert.throws(()=>applySupplyOperation(before,{...delivery,destinationType:'CCS location',destinationWarehouseId:'office-one',...extra},when),SupplyError);
+ }
+ const empty=create();empty.items.forEach(i=>{i.quantity=0;i.placeholder=true});
+ assert.throws(()=>applySupplyOperation(empty,delivery,when),SupplyError);
+ assert.equal(before.movements.length,0);assert.deepEqual(before.items.map(i=>i.quantity),[10,3]);
+});
+test('Record Delivery opens with zero inventory and exposes destination and recipient controls',async()=>{
+ const fs=await import('node:fs/promises');
+ const ui=await fs.readFile(new URL('../company-supplies.js',import.meta.url),'utf8');
+ assert.match(ui,/button\('Record delivery','deliver',w\.id,true\)/);
+ assert.match(ui,/name="destinationType"/);assert.match(ui,/name="destinationWarehouseId"/);
+ assert.match(ui,/name="destinationName"/);assert.match(ui,/Receiving person \/ contact/);
+ assert.match(ui,/No available inventory at this location/);
+ assert.match(ui,/if\(!available\)small\.querySelector\('#supply-form button\[type=submit\]'\)\.disabled=true/);
+});

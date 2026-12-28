@@ -107,7 +107,18 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
   movement({kind:'Stock count',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,actor:actor(),date:day(operation.date),note:text(operation.note,'count or correction reason',500,true),lines:[{...itemLine(item,quantity-previousQuantity),previousQuantity,newQuantity:quantity}]});
  }else if(operation.action==='deliver'){
   const warehouse=warehouseFor(state,whid);
-  const property=text(operation.property,'property name',180),address=text(operation.address,'delivery address',500);
+  const destinationType=operation.destinationType??'Property';
+  if(!['Property','CCS location','Person / other'].includes(destinationType))fail('Choose a delivery destination type.');
+  let destination=null;
+  if(destinationType==='CCS location'){
+   destination=warehouseFor(state,operation.destinationWarehouseId);
+   if(destination.id===warehouse.id)fail('Choose a different destination location.');
+  }
+  const destinationName=destination?destination.name:text(operation.destinationName??operation.property,'destination name',180);
+  const enteredAddress=text(operation.address??'','delivery address',500,false);
+  const address=text(enteredAddress||destination?.address||'','delivery address',500);
+  const recipient=text(operation.recipient??'','receiving person or contact',120,false)||(destinationType==='Person / other'?destinationName:'');
+  const contactPhone=text(operation.contactPhone??'','receiving contact phone',100,false);
   const date=day(operation.date),person=actor(),note=text(operation.note,'delivery notes',500,false);
   if(!Array.isArray(operation.lines)||!operation.lines.length||operation.lines.length>200)fail('Select at least one supply and quantity.');
   const seen=new Set();
@@ -120,8 +131,22 @@ export function applySupplyOperation(previous,operation,now=new Date().toISOStri
    if(quantity>item.quantity)fail('Not enough '+item.name+' '+item.variant+' in stock. Available: '+item.quantity+'.',409);
    return {item,quantity};
   });
-  for(const {item,quantity} of lines){item.quantity-=quantity;item.updatedAt=now}
-  movement({kind:'Delivery',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,property,address,actor:person,date,note,lines:lines.map(({item,quantity})=>itemLine(item,quantity))});
+  const recordedLines=[];
+  for(const {item,quantity} of lines){
+   const recorded=itemLine(item,quantity);
+   if(destination){
+    // A completed CCS-to-CCS delivery is a stock transfer; keep both sides atomic.
+    const shared=item.categoryId?state.catalog.find(c=>c.id===item.categoryId):null;
+    const target=addCategoryPlaceholder(state,destination,shared||{name:item.name,variant:item.variant,unitCostCents:item.unitCostCents,lowStock:item.lowStock},undefined,now);
+    if(target.quantity+quantity>1000000)fail('Receiving location quantity exceeds the supported inventory limit.');
+    target.quantity+=quantity;target.placeholder=false;target.updatedAt=now;
+    recorded.destinationItemId=target.id;
+   }
+   item.quantity-=quantity;item.updatedAt=now;recordedLines.push(recorded);
+  }
+  movement({kind:'Delivery',warehouseId:whid,warehouseName:warehouse.name,regionId:warehouse.regionId,
+   destinationType,destinationName,property:destinationName,destinationWarehouseId:destination?.id||null,
+   address,recipient,contactPhone,actor:person,date,note,lines:recordedLines});
  }else fail('Unknown supply action.');
  state.operations=[...(state.operations||[]),requestId].slice(-2000);
  return state;

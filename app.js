@@ -1,6 +1,6 @@
 import {ArchiveQueue} from './archive-queue.js?v=1';
 import {deviceRegistry} from './company-devices.js?v=sort-export-1';
-import {supplyRegistry} from './company-supplies.js?v=2';
+import {supplyRegistry} from './company-supplies.js?v=3';
 import {inspectionContext,completedWithinDays} from './inspection-view.js?v=inspection-reminders-20261211';
 let inspectionStatus='Needed',inspectionSearch='',inspectionDays=30,inspectionReminderDraft=null;
 import {multipleDriverVehicles} from './supabase/functions/fleet-api/driver-links.mjs';
