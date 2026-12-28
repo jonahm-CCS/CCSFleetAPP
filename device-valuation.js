@@ -14,11 +14,19 @@ const phoneTacGroups=[
 ];
 const phoneCatalog=phoneTacGroups.map(([model,tacs,price,source,date,storage])=>({model,tacs,price,source,date,basis:'Amazon Renewed comparable · '+storage+' · actual storage and condition unverified',aliases:[model.toLowerCase(),model.toLowerCase().replace(/^apple /,'')]}));
 const tacIndex=new Map(phoneCatalog.flatMap(c=>c.tacs.map(tac=>[tac,c])));
-export function phoneModelFromImei(imei){
+// A checksum-valid 15-digit IMEI does not require a known TAC or an online model match.
+export function validImei(imei){
  const digits=String(imei??'').trim().replace(/[ -]/g,'');
- if(!/^\d{15}$/.test(digits))return null;
+ if(!/^\d{15}$/.test(digits)||/^0+$/.test(digits))return false;
  const checksum=[...digits].reduce((sum,x,i)=>{const n=Number(x)*(i%2?2:1);return sum+Math.floor(n/10)+n%10},0);
- if(checksum%10!==0)return null;
+ return checksum%10===0;
+}
+export function phoneMissingImei(record){
+ return String(record.fields?.['What Type of Tech?']??'').trim().toLowerCase()==='phone'&&!validImei(record.fields?.IMEI);
+}
+export function phoneModelFromImei(imei){
+ if(!validImei(imei))return null;
+ const digits=String(imei??'').trim().replace(/[ -]/g,'');
  const tac=digits.slice(0,8),item=tacIndex.get(tac);
  return item?{model:item.model,source:'https://swappa.com/imei/tac/'+tac}:null;
 }

@@ -54,3 +54,23 @@ test('known phone IMEI TAC identifies exact model and dated comparable without s
  assert.equal(deviceValueCents({'What Type of Tech?':'Phone',IMEI:imei,'Estimated Value (USD)':''}),null);
  assert.equal(deviceValueCents({'What Type of Tech?':'Phone',IMEI:imei,'Estimated Value (USD)':'425.00'}),42500);
 });
+
+test('phones missing IMEI metric includes blank, malformed and invalid-checksum IMEIs but excludes nonphones and valid unknown TACs',async()=>{
+ const {validImei,phoneMissingImei}=await import('../device-valuation.js');
+ const makeImei=tac=>{const base=tac+'000000';const sum=[...base].reduce((sum,x,i)=>{const n=Number(x)*(i%2?2:1);return sum+Math.floor(n/10)+n%10},0);return base+(10-sum%10)%10};
+ const known=makeImei('35016850'),unknown=makeImei('99999999');
+ const rows=[
+  record(1,{'What Type of Tech?':'Phone',IMEI:''}),
+  record(2,{'What Type of Tech?':'Phone',IMEI:'123'}),
+  record(3,{'What Type of Tech?':'Phone',IMEI:known}),
+  record(4,{'What Type of Tech?':'Computer',IMEI:''}),
+  record(5,{'What Type of Tech?':'Phone',IMEI:unknown}),
+  record(6,{'What Type of Tech?':'Phone',IMEI:known.slice(0,-1)+((+known.slice(-1)+1)%10)}),
+  record(7,{'What Type of Tech?':'Phone',IMEI:'000000000000000'})
+ ];
+ assert.equal(validImei(known),true);assert.equal(validImei(unknown),true);
+ assert.equal(phoneMissingImei(rows[3]),false);
+ assert.deepEqual(matchingDeviceRows(rows,'Phones missing IMEI').map(d=>d.id),[1,2,6,7]);
+ assert.equal(deviceOverview(rows).phonesMissingImei,4);
+ assert.equal(companyDevicesCsv(matchingDeviceRows(rows,'Phones missing IMEI')).split('\r\n').length,5);
+});

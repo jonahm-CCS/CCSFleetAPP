@@ -1,6 +1,6 @@
-import {valueKeys,valuation,comparable,deviceValueCents,deviceValueSummary,valueMoney,retailerUrl,safePriceUrl,phoneValuationFromImei} from './device-valuation.js?v=2';
+import {valueKeys,valuation,comparable,deviceValueCents,deviceValueSummary,valueMoney,retailerUrl,safePriceUrl,phoneValuationFromImei,phoneMissingImei} from './device-valuation.js?v=3';
 const statuses=['Active','Inactive','Unknown'];
-const colors={Active:'#63dfa0',Inactive:'#ff9096',Unknown:'#ffd078'};
+const colors={Active:'#63dfa0',Inactive:'#ff9096',Unknown:'#ffd078','Phones missing IMEI':'#ffd078'};
 const secret=k=>/\bPW$/i.test(k);
 const norm=s=>String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
 const phone=s=>String(s||'').replace(/\D/g,'');
@@ -8,6 +8,7 @@ const filters={
  'All devices':()=>true,
  ...Object.fromEntries(statuses.map(s=>[s,d=>d.status===s])),
  Phones:d=>d.fields['What Type of Tech?']==='Phone',
+ 'Phones missing IMEI':phoneMissingImei,
  Computers:d=>d.fields['What Type of Tech?']==='Computer',
  'Type missing':d=>!d.fields['What Type of Tech?'],
  'No assigned user':d=>!norm(d.fields['Assigned User']),
@@ -153,7 +154,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   if(!session&&workspaceLock)return `<section class="card"><div class="card-head"><div><h2>${workspaceUnlocked()?'Company devices unavailable':'Unlock asset workspace'}</h2><p>${workspaceUnlocked()?'Retry loading device inventory.':'One company password unlocks Overview, Devices and Supplies.'}</p></div><button class="primary" data-overview-unlock="true">${workspaceUnlocked()?'Retry inventory':'Unlock workspace'}</button></div></section>`;
   if(!session)return `<section class="card"><div class="card-head"><div><h2>Unlock company devices</h2><p>Contains private account details. Locks after 15 minutes of inactivity or when you leave this tab.</p></div></div>
   <form id="unlock-devices" class="stack" style="padding:22px;max-width:520px"><label>Company password<input type="password" autocomplete="off" required></label><button class="primary">Unlock devices</button></form></section>`;
-  return `<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">${Object.entries(filters).map(([name,test])=>`<button class="stat" data-device-filter="${name}" aria-pressed="${filter===name}" style="color:${colors[name]||'#77d6ff'};border-color:currentColor;${filter===name?'outline:2px solid currentColor;outline-offset:2px':''}"><span class="stat-label" style="color:inherit">${name}</span><strong style="color:inherit">${session.records.filter(test).length}</strong></button>`).join('')}</div>
+  return `<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">${Object.entries(filters).map(([name,test])=>`<button class="stat" data-device-filter="${name}" ${name==='Phones missing IMEI'?'title="Phones with missing, incomplete or invalid 15-digit IMEI"':''} aria-pressed="${filter===name}" style="color:${colors[name]||'#77d6ff'};border-color:currentColor;${filter===name?'outline:2px solid currentColor;outline-offset:2px':''}"><span class="stat-label" style="color:inherit">${name}</span><strong style="color:inherit">${session.records.filter(test).length}</strong></button>`).join('')}</div>
   <section class="card"><div class="card-head"><input type="search" aria-label="Search devices" id="device-search" value="${esc(query)}" placeholder="Search by user, model, phone, ID, IMEI, serial or location…" style="flex:1;min-width:0"><button type="button" id="device-export" title="Download matching devices without passwords or account credentials">Download CSV</button><button class="primary" id="device-add">+ Add device</button>${workspaceLock?'<button data-overview-unlock="true">Refresh</button>':''}<button id="device-lock">${workspaceLock?'Lock workspace':'Lock'}</button></div><div id="device-list">${list()}</div></section>`;
  }
  function editor(d){

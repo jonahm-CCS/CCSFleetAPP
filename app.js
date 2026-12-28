@@ -1,8 +1,8 @@
 import {ArchiveQueue} from './archive-queue.js?v=1';
 import {vehicleInsuranceSatisfied,vehicleInsuranceFields,isRetiredInsuranceSource} from './supabase/functions/fleet-api/vehicle-insurance-policy.mjs?v=1';
-import {deviceRegistry,deviceAccess} from './company-devices.js?v=device-values-2';
+import {deviceRegistry,deviceAccess} from './company-devices.js?v=imei-metric-1';
 import {supplyRegistry,supplyAccess} from './company-supplies.js?v=7';
-import {deviceOverview,suppliesOverview,protectedAssetCards,totalAssetCards} from './asset-overview.js?v=asset-total-1';
+import {deviceOverview,suppliesOverview,protectedAssetCards,totalAssetCards} from './asset-overview.js?v=imei-metric-1';
 import {createWorkspaceSession} from './workspace-session.js?v=1';
 let secureOverview=null;
 import {inspectionContext,completedWithinDays} from './inspection-view.js?v=inspection-reminders-20261211';
