@@ -1,0 +1,35 @@
+# Company Supplies
+
+The Fleet navigation includes a private, shared Company Supplies module backed by
+the separate `company_supplies_state` Supabase table and `company-supplies` Edge Function.
+The module uses the existing Company Devices password verifier. It does not expose
+device records, passwords, or warehouse data in the public static repository.
+
+## Workflows
+
+- Regions contain warehouse and office locations; each location has a name, address,
+  phone numbers, and encrypted access notes.
+- Warehouses have item/variant records, integer stock quantities, unit cost, and
+  low-stock thresholds. Receipts add stock; physical counts verify or correct stock.
+- A completed delivery specifies a property, full delivery address, date, recorder,
+  optional notes, and one or more item quantities. Inventory decreases and the
+  delivery record is appended in the same revision-checked save.
+- Deliveries can be searched, filtered by region, opened, and exported to CSV.
+  Receipts and stock counts remain visible under Stock activity.
+- Opening balances should be physically verified. An empty warehouse has no recorded
+  inventory; do not treat it as a confirmed zero-stock location.
+
+## Data protection and deployment
+
+Apply the migration and deploy the Edge Function with its own existing-password
+proof authentication (`verify_jwt=false`). Only the service role has database
+access; Row Level Security denies direct client access. Warehouse access notes
+are encrypted in the browser using a domain-separated AES-GCM key bound to the
+warehouse ID. Rotate the shared company password only with a deliberate process
+to decrypt/re-encrypt existing warehouse access notes before retiring the old key.
+The initial working inventory is seeded privately, never committed here.
+A full state save is compare-and-swap protected; stale clients refresh before
+retrying, and request IDs prevent double deductions on lost acknowledgements.
+
+Run `node --test tests/company-supplies.test.mjs` to verify business logic,
+encryption, exports, and navigation integration.

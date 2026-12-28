@@ -1,5 +1,6 @@
 import {ArchiveQueue} from './archive-queue.js?v=1';
-import {deviceRegistry} from './company-devices.js';
+import {deviceRegistry} from './company-devices.js?v=sort-export-1';
+import {supplyRegistry} from './company-supplies.js?v=1';
 import {inspectionContext,completedWithinDays} from './inspection-view.js?v=inspection-reminders-20261211';
 let inspectionStatus='Needed',inspectionSearch='',inspectionDays=30,inspectionReminderDraft=null;
 import {multipleDriverVehicles} from './supabase/functions/fleet-api/driver-links.mjs';
@@ -24,7 +25,7 @@ import {extractDocumentText} from './document-reader.js';
 const API_BASE='https://evrwtxpmhycbtvuclifb.supabase.co/functions/v1/fleet-api';
 const $=s=>document.querySelector(s), content=$('#content'), drawer=$('#drawer'), small=$('#small-dialog');
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const navs=[['overview','◈','Overview'],['inventory','▤','Vehicle register'],['drivers','♙','Driver Register'],['devices','▣','Company devices'],['review','◇','Review queue'],['sources','▦','Source comparison'],['slack','↔','Slack updates'],['activity','◷','Activity & backup']];
+const navs=[['overview','◈','Overview'],['inventory','▤','Vehicle register'],['drivers','♙','Driver Register'],['devices','▣','Company devices'],['supplies','▦','Company Supplies'],['review','◇','Review queue'],['sources','▦','Source comparison'],['slack','↔','Slack updates'],['activity','◷','Activity & backup']];
 const sourceKeys=['fleet','emc','bancorp','moventum','balance','samsara','services'],sourceNames={fleet:'Fleet Sheet',emc:'EMC insurance',bancorp:'Bancorp',moventum:'Moventum',balance:'Balance sheet',samsara:'Samsara',services:'Services pool'};
 let data,page='overview',search='',filter='all',stateFilter='',ownershipFilter='',driverFilter='',sectionFilter='',duplicateField='',duplicateValue='',sortKey='unitNumber',sortDirection='asc',index=0,selected=null,tab='profile',importData=null,pendingSource=null,driverSearch='',driverCheckFilter='',driverSortKey='name',driverSortDirection='asc';
 const checks={identity:['Vehicle identity','VIN, plate, CCS number and vehicle description physically checked.'],location:['Current location','Actual city / state confirmed, not copied from an insurance address.'],ownership:['Ownership / lease','Title or lease documentation reviewed. Accounting alone is insufficient.'],registration:['Registration','Current registration and expiry checked.'],insurance:['Insurance','Current coverage and expiry confirmed against the policy.'],condition:['Physical condition','Tires, mechanical condition and deployability inspected.'],maintenance:['Maintenance baseline','Oil change, mileage and next-service requirements reviewed.'],equipment:['Equipment, fuel & toll','Required equipment, fuel card custody and toll tag checked.']};
@@ -119,13 +120,14 @@ function renderArchiveQueue(){
  if(panel.innerHTML!==queueMarkup)panel.innerHTML=queueMarkup;
  document.querySelectorAll('[data-archive-state]').forEach(el=>{const j=archiveQueue.pendingFor(el.dataset.archiveState);el.textContent=j?(j.status==='queued'?'Archive processing':'Archive submitting'):'';el.hidden=!j;});
 }
-async function archiveQueueTick(){await archiveQueue.tick();if(archiveRefreshNeeded&&!drawer.open&&!small.open&&!$('#driver-cleanup-dialog').open&&page!=='devices'&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)){archiveRefreshNeeded=false;try{await refresh()}catch{archiveRefreshNeeded=true}}}
+async function archiveQueueTick(){await archiveQueue.tick();if(archiveRefreshNeeded&&!drawer.open&&!small.open&&!$('#driver-cleanup-dialog').open&&page!=='devices'&&page!=='supplies'&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)){archiveRefreshNeeded=false;try{await refresh()}catch{archiveRefreshNeeded=true}}}
 async function refresh(){data=await api('/api/bootstrap');data.drivers=data.drivers||[];data.driverEvidence=data.driverEvidence||[];data.uploads=data.uploads||[];assetValues=buildAssetValues(data.vehicles,data.evidence,data.sources);render();}
 let recordedCrashesOnly=false;
 function nav(p){if(p!==page)recordedCrashesOnly=false;registryAssetScope='vehicles';page=p;safetyFilter='';driverArea='';driverCheckFilter='';search='';filter='all';stateFilter='';ownershipFilter='';driverFilter='';sectionFilter='';duplicateField='';duplicateValue='';index=0;location.hash=p;render();}
 function render(){
  if(page!=='devices')devices.lock();
- $('#nav').innerHTML=navs.map(([p,i,n])=>`<button data-nav="${p}" class="${p===page?'active':''}"><span class="nav-icon">${i}</span>${n}</button>`).join('');$('#title').textContent=navs.find(n=>n[0]===page)?.[2]||'Vehicle register';content.innerHTML=({overview,inventory,devices:devices.page,review,sources,drivers:driversPage,slack:slackPage,activity}[page]||overview)();renderArchiveQueue();
+ if(page!=='supplies')supplies.lock();
+ $('#nav').innerHTML=navs.map(([p,i,n])=>`<button data-nav="${p}" class="${p===page?'active':''}"><span class="nav-icon">${i}</span>${n}</button>`).join('');$('#title').textContent=navs.find(n=>n[0]===page)?.[2]||'Vehicle register';content.innerHTML=({overview,inventory,devices:devices.page,supplies:supplies.page,review,sources,drivers:driversPage,slack:slackPage,activity}[page]||overview)();renderArchiveQueue();
 }
 function stat(name,n,note,icon,action,amber=false){return `<button class="stat ${amber?'amber':''}" data-stat="${action}"><span class="stat-icon">${icon}</span><span class="stat-label">${name}</span><strong>${n}</strong><small>${note}</small></button>`;}
 function overview(){
@@ -405,6 +407,7 @@ document.addEventListener('submit',async e=>{if(e.target.dataset.slackReview)ret
  }catch(error){if(err)err.textContent=error.message;else toast(error.message);if(f.id==='source-upload-form'&&$('#upload-progress'))$('#upload-progress').textContent='';}finally{if(button)button.disabled=false;}});
 window.addEventListener('hashchange',()=>{const p=location.hash.slice(1);if(navs.some(n=>n[0]===p)&&p!==page){page=p;index=0;render();}});
 const devices=deviceRegistry({content,small,showSmall,esc,toast,render,drivers:()=>data.drivers,endpoint:API_BASE.replace('fleet-api','company-devices')});
+const supplies=supplyRegistry({content,small,showSmall,esc,toast,render,endpoint:API_BASE.replace('fleet-api','company-supplies')});
 if(navs.some(n=>n[0]===location.hash.slice(1)))page=location.hash.slice(1);
 refresh().catch(e=>content.innerHTML=`<div class="notice amber">Could not load the database: ${esc(e.message)}. Make sure the Node.js server is running, then refresh.</div>`);
 

@@ -1,0 +1,210 @@
+const encoder=new TextEncoder();
+const decoder=new TextDecoder();
+const bytesToBase64=bytes=>btoa(String.fromCharCode(...bytes));
+const base64ToBytes=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
+const number=n=>Number(n||0).toLocaleString('en-US');
+const money=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(cents||0)/100);
+const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
+const sum=(items,fn)=>items.reduce((n,item)=>n+fn(item),0);
+const lower=value=>String(value??'').toLowerCase();
+const dateText=value=>value?new Date(value+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'—';
+const itemLabel=i=>i.name+(i.variant?' · '+i.variant:'');
+const isLow=i=>i.quantity<=i.lowStock;
+export async function supplyAccess(password){
+ const source=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveBits']);
+ const material=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encoder.encode('2e76a191650e78cf4ce083a26225e026'),iterations:600000},source,512));
+ const proof=Array.from(material.slice(32),x=>x.toString(16).padStart(2,'0')).join('');
+ // Domain separation: warehouse access notes have their own key, not the device wrapping key.
+ const root=await crypto.subtle.importKey('raw',material.slice(0,32),'HKDF',false,['deriveKey']);
+ const key=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:encoder.encode('ccs-company-supplies-v1'),info:encoder.encode('warehouse-access-notes')},root,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+ material.fill(0);
+ return {proof,async encrypt(value,id){
+  if(!value.trim())return '';
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const payload=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(id)},key,encoder.encode(value.trim()));
+  return 'v1.'+bytesToBase64(new Uint8Array([...iv,...new Uint8Array(payload)]));
+ },async decrypt(value,id){
+  if(!value)return '';
+  if(!value.startsWith('v1.'))throw Error('Unsupported access-note format.');
+  const bytes=base64ToBytes(value.slice(3));
+  const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:encoder.encode(id)},key,bytes.slice(12));
+  return decoder.decode(data);
+ }};
+}
+export function supplySummary(state,warehouses=state.warehouses){
+ const ids=new Set(warehouses.map(w=>w.id)),items=state.items.filter(i=>ids.has(i.warehouseId));
+ return {warehouses:warehouses.filter(w=>w.kind==='Warehouse').length,locations:warehouses.length,items:items.length,units:sum(items,i=>i.quantity),value:sum(items,i=>i.quantity*i.unitCostCents),low:items.filter(isLow).length,unverified:items.filter(i=>!i.verified).length,stocked:new Set(items.map(i=>i.warehouseId)).size};
+}
+function csvCell(value){let s=String(value??'');if(/^\s*[=+@-]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}
+export function supplyDeliveryCsv(deliveries,regions){
+ const headers=['Delivery ID','Date','Region','Warehouse','Property','Delivery address','Delivered by','Supply','Variant','Quantity','Unit cost','Line value','Notes'];
+ return '\uFEFF'+[headers.map(csvCell).join(','),...deliveries.flatMap(d=>d.lines.map(l=>[d.id,d.date,regions.find(r=>r.id===d.regionId)?.name||'',d.warehouseName,d.property,d.address,d.actor,l.name,l.variant,l.quantity,(l.unitCostCents/100).toFixed(2),(l.quantity*l.unitCostCents/100).toFixed(2),d.note].map(csvCell).join(',')))].join('\r\n');
+}
+export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoint}){
+ let session=null,revision=0,state=null,tab='inventory',regionId='',warehouseId='',search='',ledgerRegion='',timer,generation=0;
+ const region=()=>state.regions.find(r=>r.id===regionId);
+ const warehouse=()=>state.warehouses.find(w=>w.id===warehouseId);
+ const itemsFor=id=>state.items.filter(i=>i.warehouseId===id).sort((a,b)=>itemLabel(a).localeCompare(itemLabel(b),undefined,{numeric:true,sensitivity:'base'}));
+ function lock(){
+  ++generation;clearTimeout(timer);session=null;state=null;revision=0;tab='inventory';regionId='';warehouseId='';search='';ledgerRegion='';
+  if(small.querySelector('[data-supply-dialog]')){small.close();small.replaceChildren()}
+ }
+ function resetTimer(){clearTimeout(timer);timer=setTimeout(()=>{lock();render()},15*60*1000)}
+ async function request(current,operation){
+  let response;
+  try{response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proof:current.proof,...(operation?{operation,revision}:{})})})}catch{throw Error('Supplies connection lost. Retry the same request or refresh inventory.')}
+  let data;try{data=await response.json()}catch{throw Error('Supplies response could not be confirmed. Retry safely.')}
+  if(!response.ok)throw Object.assign(Error(data.error||'Unable to load supplies.'),{status:response.status});
+  if(!data.payload||!Number.isSafeInteger(data.revision))throw Error('Invalid supplies response.');
+  return data;
+ }
+ function assign(next){state=next.payload;revision=next.revision}
+ function button(label,action,id='',primary=false,extra=''){return `<button type="button" class="${primary?'primary':''}" data-supply-action="${action}" data-supply-id="${esc(id)}" ${extra}>${label}</button>`}
+ function stat(label,value,note=''){return `<div class="stat supply-stat"><span class="stat-label">${label}</span><strong>${value}</strong>${note?`<small>${note}</small>`:''}</div>`}
+ function metrics(){
+  const s=supplySummary(state);
+  return `<div class="stats supply-stats">${stat('Regions',number(state.regions.length))}${stat('Warehouses',number(s.warehouses),number(s.locations-s.warehouses)+' office locations')}${stat('Recorded units',number(s.units),number(s.stocked)+' locations with stock records')}${stat('Recorded value',money(s.value),s.unverified?'Includes unverified balances':'')}${stat('Low / out of stock',number(s.low))}${stat('Deliveries',number(state.movements.filter(m=>m.kind==='Delivery').length))}</div>`;
+ }
+ function sectionTabs(){return `<div class="supply-tabbar" role="group" aria-label="Company supplies navigation">${[['inventory','Warehouses'],['deliveries','Deliveries'],['activity','Stock activity']].map(([id,label])=>button(label,'tab',id,false,`aria-pressed="${tab===id}"`)).join('')}<div class="supply-spacer"></div>${button('↻ Refresh','refresh')}${button('Lock','lock')}</div>`}
+ function stockCaption(s){return s.items?`${number(s.units)} units · ${money(s.value)} recorded`:'No inventory recorded'}
+ function regionCards(){
+  return `<section class="card supply-card"><div class="card-head"><div><h2>Regions</h2><p>Select a region to view its warehouses and office locations.</p></div>${button('+ Add region','region-new','',true)}</div><div class="supply-region-grid">${state.regions.map(r=>{
+   const locations=state.warehouses.filter(w=>w.regionId===r.id),s=supplySummary(state,locations);
+   return `<button class="supply-region" data-supply-action="region" data-supply-id="${esc(r.id)}"><span class="supply-region-top"><span class="supply-folder">▰</span></span><h3>${esc(r.name)}</h3><span>${s.warehouses} warehouses${s.locations>s.warehouses?' · '+(s.locations-s.warehouses)+' office':''}</span><strong>${stockCaption(s)}</strong><span class="supply-link">View locations →</span></button>`;
+  }).join('')||'<div class="empty">Add a region to get started.</div>'}</div></section>`;
+ }
+ function locationCards(){
+  const r=region(),locations=state.warehouses.filter(w=>w.regionId===r.id);
+  return `<section class="card supply-card"><div class="card-head"><div><h2>${esc(r.name)}</h2><p>${locations.length} locations</p></div>${button('+ Add location','warehouse-new',r.id,true)}</div><div class="supply-location-grid">${locations.map(w=>{
+   const s=supplySummary(state,[w]);
+   return `<button class="supply-location" data-supply-action="warehouse" data-supply-id="${esc(w.id)}"><div class="supply-location-type"><span class="supply-folder">${w.kind==='Office'?'▤':'▦'}</span><span>${esc(w.kind)}</span>${s.low?`<span class="supply-alert">${s.low} low stock</span>`:''}</div><h3>${esc(w.name)}</h3><p>${esc(w.address||'Address not recorded')}</p><div class="supply-location-stock"><strong>${s.items?number(s.units):'—'}</strong><span>${s.items?number(s.items)+' item types · '+money(s.value):'No inventory recorded'}</span></div><span class="supply-link">Open location →</span></button>`;
+  }).join('')||'<div class="empty">No locations in this region yet.</div>'}</div></section>`;
+ }
+ function warehouseView(){
+  const w=warehouse(),items=itemsFor(w.id),s=supplySummary(state,[w]);
+  const details=`<section class="card supply-card"><div class="card-head"><div><h2>${esc(w.name)}</h2><p>${esc(region().name)} · ${esc(w.kind)}</p></div>${button('Edit location','warehouse-edit',w.id)}</div><div class="supply-info-grid"><div class="supply-info"><span>Location name</span><strong>${esc(w.name)}</strong></div><div class="supply-info"><span>Address</span><strong>${esc(w.address||'Not recorded')}</strong></div><div class="supply-info"><span>Phone numbers</span><strong>${esc(w.phones||'Not recorded')}</strong></div><div class="supply-info"><span>Access information</span><strong id="supply-access-text">${w.access?'Protected · hidden':'Not recorded'}</strong>${w.access?button('Reveal access info','reveal-access',w.id):''}</div></div></section>`;
+  if(w.kind!=='Warehouse')return details;
+  return details+`<section class="card supply-card"><div class="card-head"><div><h2>Warehouse inventory</h2><p>${items.length} item types · ${stockCaption(s)}${s.unverified?' · '+s.unverified+' unverified opening balances':''}</p></div><div class="supply-actions">${button('+ Add supplies','receive',w.id,true)}${button('Record delivery','deliver',w.id,false,items.some(i=>i.quantity>0)?'':'disabled')}</div></div>${s.unverified?`<div class="supply-notice">Opening balances were imported from the supplied screenshot. Confirm them with a physical stock count before relying on them for reconciliation.</div>`:''}<div class="table-wrap"><table class="supply-inventory-table"><thead><tr><th>Supply / variant</th><th>On hand</th><th>Unit cost</th><th>Recorded value</th><th>Stock status</th><th>Actions</th></tr></thead><tbody>${items.map(i=>`<tr><td><b>${esc(i.name)}</b>${i.variant?`<small>${esc(i.variant)}</small>`:''}</td><td><strong>${number(i.quantity)}</strong></td><td>${money(i.unitCostCents)}</td><td>${money(i.quantity*i.unitCostCents)}</td><td><span class="supply-status ${isLow(i)?'supply-status-low':''}">${i.quantity===0?'Out of stock':isLow(i)?'Low stock':'In stock'}</span>${!i.verified?'<small>Opening balance · unverified</small>':''}</td><td><div class="supply-row-actions">${button('Add stock','receive-item',i.id)}${button('Count / edit','count',i.id)}</div></td></tr>`).join('')||'<tr><td colspan="6" class="empty">No stock recorded. Use Add supplies to enter the first item.</td></tr>'}</tbody></table></div></section>`;
+ }
+ function breadcrumbs(){return `<div class="supply-breadcrumb">${button('All regions','home')}${regionId?`<span>/</span>${button(esc(region().name),'region',regionId)}`:''}${warehouseId?`<span>/</span><strong>${esc(warehouse().name)}</strong>`:''}</div>`}
+ function ledgerRows(){
+  const q=lower(search).trim();
+  return state.movements.filter(m=>(tab==='deliveries'?m.kind==='Delivery':m.kind!=='Delivery')&&(!ledgerRegion||m.regionId===ledgerRegion)&&(!q||lower([m.property,m.address,m.warehouseName,m.actor,m.date,...m.lines.map(itemLabel)].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt));
+ }
+ function ledgerTable(){
+  const list=ledgerRows(),deliveries=tab==='deliveries';
+  return `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Warehouse</th><th>${deliveries?'Property / destination':'Movement'}</th><th>Items</th><th>Quantity</th><th>Recorded by</th><th></th></tr></thead><tbody>${list.map(m=>`<tr><td>${dateText(m.date)}</td><td><b>${esc(m.warehouseName)}</b><small>${esc(state.regions.find(r=>r.id===m.regionId)?.name||'')}</small></td><td><b>${esc(deliveries?m.property:m.kind)}</b>${deliveries?`<small>${esc(m.address)}</small>`:''}</td><td>${m.lines.length} item${m.lines.length===1?'':'s'}</td><td>${number(sum(m.lines,l=>l.quantity))}</td><td>${esc(m.actor)}</td><td>${button('View','movement',m.id)}</td></tr>`).join('')||'<tr><td colspan="7" class="empty">No matching records yet.</td></tr>'}</tbody></table></div>`;
+ }
+ function ledger(){
+  return `<section class="card supply-card"><div class="card-head"><div><h2>${tab==='deliveries'?'Delivery history':'Stock activity'}</h2><p>${tab==='deliveries'?'Completed deliveries, with destination and item quantities.':'Receipts and physical stock counts.'}</p></div>${tab==='deliveries'?button('Download CSV','export'):''}</div><div class="supply-filters"><input type="search" id="supply-search" value="${esc(search)}" placeholder="Search warehouse, property, item or person…" aria-label="Search history"><select id="supply-region-filter" aria-label="Filter by region"><option value="">All regions</option>${state.regions.map(r=>`<option value="${esc(r.id)}" ${r.id===ledgerRegion?'selected':''}>${esc(r.name)}</option>`).join('')}</select></div><div id="supply-ledger">${ledgerTable()}</div></section>`;
+ }
+ function page(){
+  if(!session)return `<section class="card supply-card"><div class="card-head"><div><h2>Unlock company supplies</h2><p>Warehouse locations, delivery records and protected access information are shared privately.</p></div></div><form id="supply-unlock" class="stack supply-unlock"><label>Company password<input type="password" autocomplete="off" required placeholder="Enter company password"></label><button class="primary">Unlock supplies</button><div class="muted">Uses the existing Company Devices password. Locks after 15 minutes of inactivity or when you leave this tab.</div></form></section>`;
+  if(regionId&&!region()){regionId='';warehouseId=''}if(warehouseId&&!warehouse())warehouseId='';
+  return `<div class="supply-workspace">${metrics()}${sectionTabs()}${tab==='inventory'?breadcrumbs()+(warehouseId?warehouseView():regionId?locationCards():regionCards()):ledger()}</div>`;
+ }
+ function field(label,name,value='',extra=''){return `<label>${label}<input name="${name}" value="${esc(value)}" ${extra}></label>`}
+ function area(label,name,value='',extra=''){return `<label>${label}<textarea name="${name}" ${extra}>${esc(value)}</textarea></label>`}
+ const actor=()=>field('Recorded by','actor','','required maxlength="120" placeholder="Full name"');
+ const date=()=>field('Date','date',today(),'type="date" required');
+ const note=(label='Notes (optional)',required=false)=>area(label,'note','',`maxlength="500" rows="2" ${required?'required':''}`);
+ function form(title,action,body,submit,id=''){
+  showSmall(title,`<form data-supply-dialog id="supply-form" class="stack" autocomplete="off" data-action="${action}" data-id="${esc(id)}" data-request="${crypto.randomUUID()}">${body}<div role="alert" class="supply-form-error"></div><div class="supply-actions"><button type="button" data-supply-cancel>Cancel</button><button type="submit" class="primary">${submit}</button></div></form>`);
+ }
+ function regionForm(){form('Add region','region',field('Region name','name','','required maxlength="100" placeholder="Region 6 (example)"'),'Add region')}
+ async function warehouseForm(existing,selectedRegion){
+  const current=session;
+  let access='';if(existing?.access)try{access=await current.decrypt(existing.access,existing.id)}catch{toast('Access information could not be decrypted. Reopen supplies.');return}
+  if(current!==session)return;
+  const regions=state.regions.map(r=>`<option value="${esc(r.id)}" ${r.id===(existing?.regionId||selectedRegion)?'selected':''}>${esc(r.name)}</option>`).join('');
+  form(existing?'Edit location':'Add location','warehouse',`<label>Region<select name="regionId" required>${regions}</select></label><label>Type<select name="kind"><option ${existing?.kind!=='Office'?'selected':''}>Warehouse</option><option ${existing?.kind==='Office'?'selected':''}>Office</option></select></label>${field('Name','name',existing?.name||'','required maxlength="120"')}${area('Address','address',existing?.address||'','rows="2" maxlength="500"')}${area('Phone numbers','phones',existing?.phones||'','rows="2" maxlength="300" placeholder="One per line, with contact name if needed"')}${area('Access information (encrypted)','access',access,'rows="3" maxlength="2000" placeholder="Access instructions, office hours, gate or lock details"')}`,existing?'Save location':'Add location',existing?.id||'');
+ }
+ function receiveForm(w,item){
+  const options=itemsFor(w.id).map(i=>`<option value="${esc(i.id)}" ${i.id===item?.id?'selected':''}>${esc(itemLabel(i))} — ${number(i.quantity)} on hand</option>`).join('');
+  form('Add supplies','receive',`<p><b>${esc(w.name)}</b></p><label>Supply<select name="itemId" id="supply-item-select"><option value="">+ Create a new supply</option>${options}</select></label><div id="supply-new-fields" class="stack" ${item?'hidden':''}>${field('Supply name','name','','maxlength="120" placeholder="e.g. Trash can"')}${field('Size / variant (optional)','variant','','maxlength="80" placeholder="e.g. Large"')}<div class="supply-form-grid">${field('Unit cost ($)','cost','0','type="number" min="0" max="1000000" step="0.01"')}${field('Low stock threshold','lowStock','0','type="number" min="0" max="1000000" step="1"')}</div></div><div class="supply-form-grid">${field('Quantity to add','quantity','1','type="number" min="1" max="1000000" step="1" required')}${date()}</div>${actor()}${note('Receipt notes (optional)')}`,'Add to warehouse',w.id);
+ }
+ function countForm(i){
+  form('Stock count / item settings','count',`<p><b>${esc(itemLabel(i))}</b> · ${number(i.quantity)} currently recorded</p>${field('Physical quantity on hand','quantity',i.quantity,'type="number" min="0" max="1000000" step="1" required')}<div class="supply-form-grid">${field('Unit cost ($)','cost',(i.unitCostCents/100).toFixed(2),'type="number" min="0" max="1000000" step="0.01" required')}${field('Low stock threshold','lowStock',i.lowStock,'type="number" min="0" max="1000000" step="1" required')}</div>${date()}${actor()}${note('Reason / verification notes',true)}`,'Save stock count',i.id);
+ }
+ function deliverForm(w){
+  const items=itemsFor(w.id).filter(i=>i.quantity>0);
+  form('Record delivery','deliver',`<p><b>From: ${esc(w.name)}</b></p>${field('Property name','property','','required maxlength="180"')}${area('Delivery address','address','','required maxlength="500" rows="2"')}<div class="supply-form-grid">${date()}${field('Delivered by','actor','','required maxlength="120" placeholder="Full name"')}</div><div><h3>Supplies delivered</h3><div class="supply-delivery-lines">${items.map(i=>`<label class="supply-delivery-line"><span><b>${esc(itemLabel(i))}</b><small>${number(i.quantity)} available${!i.verified?' · unverified':''}</small></span><input aria-label="Quantity of ${esc(itemLabel(i))}" data-supply-quantity="${esc(i.id)}" type="number" value="0" min="0" max="${i.quantity}" step="1"></label>`).join('')}</div><strong id="supply-delivery-total">0 units selected</strong></div>${note('Delivery notes (optional)')}<p class="muted">Recording this completed delivery deducts the selected quantities from warehouse inventory and creates a permanent delivery record.</p>`,'Record delivery',w.id);
+ }
+ function movementDetails(m){
+  showSmall(m.kind==='Delivery'?'Delivery details':'Stock activity details',`<div data-supply-dialog class="stack"><div class="supply-info-grid"><div class="supply-info"><span>Warehouse</span><strong>${esc(m.warehouseName)}</strong></div><div class="supply-info"><span>Date</span><strong>${dateText(m.date)}</strong></div><div class="supply-info"><span>Recorded by</span><strong>${esc(m.actor)}</strong></div>${m.kind==='Delivery'?`<div class="supply-info"><span>Property name</span><strong>${esc(m.property)}</strong></div><div class="supply-info"><span>Delivery address</span><strong>${esc(m.address)}</strong></div>`:''}</div><div class="table-wrap"><table><thead><tr><th>Supply</th><th>Quantity</th><th>Unit cost</th></tr></thead><tbody>${m.lines.map(l=>`<tr><td>${esc(itemLabel(l))}</td><td>${number(l.quantity)}${l.previousQuantity!==undefined?`<small>${number(l.previousQuantity)} → ${number(l.newQuantity)}</small>`:''}</td><td>${money(l.unitCostCents)}</td></tr>`).join('')}</tbody></table></div>${m.note?`<div class="supply-info"><span>Notes</span><strong>${esc(m.note)}</strong></div>`:''}<button type="button" data-supply-cancel>Close</button></div>`);
+ }
+ function exportLedger(){
+  const list=ledgerRows();
+  const url=URL.createObjectURL(new Blob([supplyDeliveryCsv(list,state.regions)],{type:'text/csv;charset=utf-8;'}));
+  const a=document.createElement('a');a.href=url;a.download='CCS-supply-deliveries.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  toast('Exported '+list.length+' matching deliveries.');
+ }
+ async function refreshSupplies(){const current=session;const next=await request(current);if(current===session){assign(next);render();toast('Supplies refreshed.')} }
+ function updateLedger(){const element=content.querySelector('#supply-ledger');if(element)element.innerHTML=ledgerTable()}
+ content.addEventListener('submit',async e=>{
+  if(e.target.id!=='supply-unlock')return;e.preventDefault();e.stopPropagation();
+  const f=e.target,input=f.querySelector('input'),submit=f.querySelector('button'),attempt=++generation;submit.disabled=true;
+  try{const credentials=await supplyAccess(input.value),next=await request(credentials);if(attempt===generation){session=credentials;assign(next);resetTimer();render()}}
+  catch(err){if(attempt===generation)toast(err.message)}
+  finally{submit.disabled=false;input.value=''}
+ });
+ content.addEventListener('input',e=>{if(!session)return;if(e.target.id==='supply-search'){resetTimer();search=e.target.value;updateLedger()}});
+ content.addEventListener('change',e=>{if(session&&e.target.id==='supply-region-filter'){resetTimer();ledgerRegion=e.target.value;updateLedger()}});
+ content.addEventListener('click',async e=>{
+  if(!session)return;
+  const b=e.target.closest('[data-supply-action]');if(!b)return;resetTimer();
+  const action=b.dataset.supplyAction,id=b.dataset.supplyId;
+  try{
+   if(action==='lock'){lock();render()}
+   else if(action==='tab'){tab=id;search='';ledgerRegion='';render()}
+   else if(action==='home'){regionId='';warehouseId='';render()}
+   else if(action==='region'){regionId=id;warehouseId='';render()}
+   else if(action==='warehouse'){warehouseId=id;regionId=warehouse().regionId;render()}
+   else if(action==='refresh'){b.disabled=true;try{await refreshSupplies()}finally{b.disabled=false}}
+   else if(action==='region-new')regionForm();
+   else if(action==='warehouse-new')await warehouseForm(null,id);
+   else if(action==='warehouse-edit')await warehouseForm(state.warehouses.find(w=>w.id===id));
+   else if(action==='receive')receiveForm(state.warehouses.find(w=>w.id===id));
+   else if(action==='receive-item'){const i=state.items.find(i=>i.id===id);receiveForm(state.warehouses.find(w=>w.id===i.warehouseId),i)}
+   else if(action==='count')countForm(state.items.find(i=>i.id===id));
+   else if(action==='deliver')deliverForm(state.warehouses.find(w=>w.id===id));
+   else if(action==='movement')movementDetails(state.movements.find(m=>m.id===id));
+   else if(action==='export')exportLedger();
+   else if(action==='reveal-access'){
+    const text=content.querySelector('#supply-access-text'),current=session;
+    if(b.textContent==='Hide access info'){text.textContent='Protected · hidden';b.textContent='Reveal access info'}
+    else{const value=await current.decrypt(warehouse().access,id);if(session===current&&text.isConnected){text.textContent=value;b.textContent='Hide access info'}}
+   }
+  }catch(err){toast(err.message)}
+ });
+ small.addEventListener('click',e=>{if(e.target.closest('[data-supply-cancel]')){e.stopPropagation();small.close()}});
+ small.addEventListener('close',()=>{if(!small.open&&small.querySelector('[data-supply-dialog]'))small.replaceChildren()});
+ small.addEventListener('input',e=>{
+  if(!session||!e.target.closest('[data-supply-dialog]'))return;resetTimer();
+  if(e.target.hasAttribute('data-supply-quantity')){const all=[...small.querySelectorAll('[data-supply-quantity]')];small.querySelector('#supply-delivery-total').textContent=number(sum(all,x=>Number(x.value)||0))+' units selected'}
+ });
+ small.addEventListener('change',e=>{if(e.target.id==='supply-item-select')small.querySelector('#supply-new-fields').hidden=!!e.target.value});
+ small.addEventListener('submit',async e=>{
+  const f=e.target;if(f.id!=='supply-form')return;e.preventDefault();e.stopPropagation();if(!session||f.inert)return;resetTimer();
+  const current=session,v=Object.fromEntries(new FormData(f)),action=f.dataset.action,id=f.dataset.id,requestId=f.dataset.request,err=f.querySelector('[role=alert]');
+  f.inert=true;err.textContent='';
+  try{
+   let op={requestId,action,...v};
+   if(action==='warehouse'){op.warehouseId=id||undefined;op.access=await current.encrypt(v.access,id||requestId)}
+   if(action==='receive'){op.warehouseId=id;op.quantity=Number(v.quantity);op.unitCostCents=Math.round(Number(v.cost)*100);op.lowStock=Number(v.lowStock)}
+   if(action==='count'){const i=state.items.find(i=>i.id===id);op.warehouseId=i.warehouseId;op.itemId=id;op.quantity=Number(v.quantity);op.unitCostCents=Math.round(Number(v.cost)*100);op.lowStock=Number(v.lowStock)}
+   if(action==='deliver'){op.warehouseId=id;op.lines=[...f.querySelectorAll('[data-supply-quantity]')].map(x=>({itemId:x.dataset.supplyQuantity,quantity:Number(x.value)})).filter(x=>x.quantity>0)}
+   if(current!==session)return;
+   const next=await request(current,op);if(current!==session)return;assign(next);
+   if(action==='warehouse'){regionId=v.regionId;warehouseId=id||requestId;tab='inventory'}
+   if(action==='region'){regionId=requestId;warehouseId='';tab='inventory'}
+   if(small.open&&f.isConnected)small.close();render();
+   toast(action==='deliver'?'Delivery recorded. Warehouse stock updated.':action==='receive'?'Supplies added to warehouse.':action==='count'?'Physical stock count saved.':'Location directory updated.');
+  }catch(error){
+   if(current!==session)return;
+   if(error.status===409){err.textContent=error.message+' Close this form, refresh supplies, then reopen it.'}
+   else err.textContent=error.message;
+  }finally{f.inert=false}
+ });
+ return {page,lock};
+}
