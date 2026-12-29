@@ -1,3 +1,4 @@
+import {buildDeviceWelcomeLetter,deviceWelcomeValues,welcomeLetterFilename} from './device-welcome-letter.js?v=1';
 import {valueKeys,valuation,comparable,deviceValueCents,deviceValueSummary,valueMoney,retailerUrl,safePriceUrl,phoneValuationFromImei,phoneMissingImei} from './device-valuation.js?v=3';
 const statuses=['Active','Inactive','Unknown'];
 const colors={Active:'#63dfa0',Inactive:'#ff9096',Unknown:'#ffd078','Phones missing IMEI':'#ffd078'};
@@ -268,7 +269,11 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   const estimate=valuation(d.fields), source=safePriceUrl(estimate['Price Source']),modelSource=safePriceUrl(estimate['Model Source']);
   const user=norm(d.fields['Assigned User']);
   const matches=drivers().filter(x=>user&&norm(x.name)===user&&!x.mergedInto);
-  showSmall('Device details',`<div id="device-detail" class="stack"><div><h3>${esc(d.fields['Assigned User']||'No assigned user')}</h3>
+  const welcome=deviceWelcomeValues(d.fields);
+  showSmall('Device details',`<div id="device-detail" class="stack"><div><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h3 style="margin:0">${esc(d.fields['Assigned User']||'No assigned user')}</h3><button type="button" class="compact" data-welcome-letter aria-expanded="false">Welcome letter PDF ↓</button></div>
+  <div data-welcome-options hidden style="margin-top:12px;padding:12px;border:1px solid #456274;border-radius:8px"><p style="margin-top:0">Prefills the employee name and phone number. Signature and signing date remain blank.</p>${norm(d.fields['What Type of Tech?'])!=='phone'?'<p class="muted">This letter is written for company mobile devices. Unrecorded phone details will be left blank.</p>':''}
+  ${welcome.passcode?'<p class="muted">Use the passcode-free copy for Slack. The private copy includes the device passcode; share it securely, never in Slack.</p>':''}
+  <div class="actions"><button type="button" class="primary" data-welcome-download="safe">${welcome.passcode?'Download without passcode':'Download PDF'}</button>${welcome.passcode?'<button type="button" data-welcome-download="private">Include passcode (private)</button>':''}</div></div>
   ${matches.length===1?`<button class="link" data-edit-driver="${esc(matches[0].id)}">Open driver record →</button>`:''}</div>
   <button class="primary" data-edit-device>Edit device</button><div>Current status · <b style="color:${colors[d.status]}">${d.status}</b></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">${statuses.map(s=>`<button data-status-device="${s}" style="border-color:${colors[s]};color:${colors[s]}" ${s===d.status?'disabled':''}>${s}</button>`).join('')}</div>
@@ -282,6 +287,26 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
    resetTimer();
    const b=e.target.closest('button');if(!b)return;
    if(b.hasAttribute("data-edit-device"))return editor(d);
+   if(b.hasAttribute('data-welcome-letter')){
+    const options=panel.querySelector('[data-welcome-options]');options.hidden=!options.hidden;b.setAttribute('aria-expanded',String(!options.hidden));return;
+   }
+   if(b.dataset.welcomeDownload){
+    const current=session;
+    if(!current||!panel.isConnected)return;
+    const includePasscode=b.dataset.welcomeDownload==='private';
+    b.disabled=true;
+    try{
+     const response=await fetch('./technology-welcome-template.pdf?v=1');
+     if(!response.ok)throw Error('Could not load the welcome letter. Please retry.');
+     const template=await response.arrayBuffer();
+     if(current!==session||!panel.isConnected||!small.open)return;
+     const pdf=buildDeviceWelcomeLetter(template,d.fields,{includePasscode});
+     const url=URL.createObjectURL(new Blob([pdf],{type:'application/pdf'}));
+     const a=document.createElement('a');a.href=url;a.download=welcomeLetterFilename(d.fields,d.id,includePasscode);document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+     toast('Welcome letter downloaded.');
+    }catch(error){toast(error.message)}finally{b.disabled=false}
+    return;
+   }
    const k=b.dataset.revealDevice,status=b.dataset.statusDevice;
    if(k){
     const hide=b.textContent==='Hide';
