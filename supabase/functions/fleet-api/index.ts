@@ -58,7 +58,12 @@ Deno.serve(async req=>{
   }
   const {data:row,error}=await db.from('fleet_state').select('revision,payload').eq('id',1).single();
   if(error)throw error;
-  const state=row.payload;const before=JSON.stringify(state);
+  const state=row.payload;
+  if(path==='/api/source-upload/status'&&req.method==='POST'){
+   const result=await handleFleet(state,path,req.method,body);
+   return new Response(result.body,{status:result.status,headers:{...result.headers,...cors}});
+  }
+  const before=JSON.stringify(state);
   // Download only the requested stored file; binary files stay out of fleet state.
   const match=path.match(/^\/api\/(?:source-upload\/([^/]+)\/download|documents\/([^/]+))$/);
   if(match&&req.method==='GET'){

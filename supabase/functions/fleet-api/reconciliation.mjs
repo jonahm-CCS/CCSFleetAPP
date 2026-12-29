@@ -3,7 +3,7 @@ import {matchExistingDrivers,usableDriver} from './driver-matching.mjs';
 import {descriptiveFields,currentEvidence} from './review-policy.mjs';
 import {Buffer} from 'node:buffer';
 import {multipleDriverVehicles} from './driver-links.mjs';
-import {driverNameMatches,likelyDriverName,compareInsurance} from './insurance-drivers.mjs';
+import {driverNameMatches,likelyDriverName,compareInsurance,createDriverNameMatcher} from './insurance-drivers.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {parseSource,sourceTypes,fileHash} from './source-parsers.mjs';
 import {readFileSync,existsSync} from 'node:fs';
@@ -15,7 +15,7 @@ const validVin=s=>/^[A-HJ-NPR-Z0-9]{17}$/.test(s);
 const fail=(m,status=400)=>{throw Object.assign(new Error(m),{status});};
 const now=()=>new Date().toISOString();
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
+export function setupReconciliation({all,get,put,tx,audit,clean,ROOT,uploadSources=()=>all('uploads').map(u=>({id:u.id,sourceId:u.sourceId}))}){
  const activeSourceTypes=Object.fromEntries(Object.entries(sourceTypes).filter(([id])=>!isRetiredInsuranceSource(id)));
  for(const [id,c] of Object.entries(activeSourceTypes))if(!all('sources').some(s=>s.id===id))put('sources',{id,name:c.title,status:'Awaiting upload',rowCount:0,note:id==='cc'?'CC system export is used to check driver identity, role, VIN and plate.':'Source-specific monthly comparison.'});
  const vehicles=()=>all('vehicles').filter(v=>!v.mergedInto);
@@ -23,16 +23,22 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
  const findDrivers=f=>matchExistingDrivers(all('drivers'),f);
  function currentDrivers(){const cc=all('sources').find(s=>s.id==='cc'),services=all('sources').find(s=>s.id==='services');const ids=new Set(all('driverEvidence').filter(e=>e.sourceId==='cc'&&e.uploadId===cc?.lastAcceptedUploadId||e.sourceId==='services'&&e.uploadId===services?.lastAcceptedUploadId).map(e=>e.driverId));return all('drivers').filter(d=>(ids.has(d.id)||d.manualAdded||d.insuranceAdded||d.slackAdded)&&!d.archived&&usableDriver(d));}
 
- function insuranceReport(){const source=all('sources').find(s=>s.id==='drivers');if(!source?.lastAcceptedUploadId&&!source?.pendingUploadId)return null;const u=all('uploads').find(u=>u.id===(source.pendingUploadId||source.lastAcceptedUploadId));if(!u)return all('baseline')[0]?.insuranceComparison||null;const report=compareInsurance(currentDrivers(),u.rows,u.overrides||{});const ids=new Set(report.matchedIds);for(const e of all('driverEvidence').filter(e=>e.sourceId==='drivers'&&e.automatic&&e.active!==false&&e.uploadId===source.pendingUploadId))ids.add(e.driverId);return {...report,matchedIds:[...ids],add:report.add.filter(d=>!ids.has(d.id)),filename:u.filename};}
+ function insuranceReport(){const source=all('sources').find(s=>s.id==='drivers');if(!source?.lastAcceptedUploadId&&!source?.pendingUploadId)return null;let u;try{u=get('uploads',source.pendingUploadId||source.lastAcceptedUploadId)}catch{}if(!u)return all('baseline')[0]?.insuranceComparison||null;const report=compareInsurance(currentDrivers(),u.rows,u.overrides||{});const ids=new Set(report.matchedIds);for(const e of all('driverEvidence').filter(e=>e.sourceId==='drivers'&&e.automatic&&e.active!==false&&e.uploadId===source.pendingUploadId))ids.add(e.driverId);return {...report,matchedIds:[...ids],add:report.add.filter(d=>!ids.has(d.id)),filename:u.filename};}
  const assetSources=['bancorp','moventum','balance'];
  function syncAssetCoverage(){
-  const sources=all('sources'),refs=all('evidence'),uploads=all('uploads');
-  const present=(id,vin)=>refs.some(e=>e.active!==false&&e.vehicleId===id&&assetSources.includes(e.sourceId)&&(e.kbbSupplement?e.confirmedVin===vin:!sources.find(s=>s.id===e.sourceId)?.lastAcceptedUploadId||e.uploadId===sources.find(s=>s.id===e.sourceId).lastAcceptedUploadId||e.automatic&&e.uploadId===sources.find(s=>s.id===e.sourceId)?.pendingUploadId));
-  for(const issue of all('issues').filter(i=>i.status==='Open'&&i.field==='sourcePresence'&&!i.assetCoverage)){
-   if(assetSources.includes(uploads.find(u=>u.id===issue.uploadId)?.sourceId))put('issues',{...issue,status:'Resolved',resolution:'Replaced by combined Bancorp / Moventum / asset coverage check.',resolvedAt:now()});
+  const sources=new Map(all('sources').map(s=>[s.id,s])),refs=all('evidence'),uploads=new Map(uploadSources().map(u=>[u.id,u.sourceId]));
+  const issues=all('issues'),byId=new Map(issues.map(i=>[i.id,i])),covered=new Set(),kbb=new Map();
+  for(const e of refs){
+   if(e.active===false||!assetSources.includes(e.sourceId))continue;
+   if(e.kbbSupplement){if(!kbb.has(e.vehicleId))kbb.set(e.vehicleId,new Set());kbb.get(e.vehicleId).add(e.confirmedVin);continue;}
+   const source=sources.get(e.sourceId);
+   if(!source?.lastAcceptedUploadId||e.uploadId===source.lastAcceptedUploadId||e.automatic&&e.uploadId===source?.pendingUploadId)covered.add(e.vehicleId);
+  }
+  for(const issue of issues.filter(i=>i.status==='Open'&&i.field==='sourcePresence'&&!i.assetCoverage)){
+   if(assetSources.includes(uploads.get(issue.uploadId)))put('issues',{...issue,status:'Resolved',resolution:'Replaced by combined Bancorp / Moventum / asset coverage check.',resolvedAt:now()});
   }
   for(const v of vehicles()){
-   const id='asset-coverage-'+v.id,old=all('issues').find(i=>i.id===id),missing=v.operationalState!=='Disposed'&&!present(v.id,v.vin);
+   const id='asset-coverage-'+v.id,old=byId.get(id),missing=v.operationalState!=='Disposed'&&!covered.has(v.id)&&!kbb.get(v.id)?.has(v.vin);
    if(missing&&(!old||old.status==='Resolved'&&!old.acknowledged))put('issues',{id,vehicleId:v.id,field:'sourcePresence',assetCoverage:true,message:'No lease or accounting asset source',details:'Not found in Bancorp, Moventum or the asset list. At least one source is required; multiple sources are allowed.',status:'Open'});
    if(!missing&&old&&(old.status!=='Resolved'||old.acknowledged))put('issues',{...old,status:'Resolved',resolution:'Vehicle has an asset source or is disposed.',acknowledged:false,resolvedAt:now()});
   }
@@ -51,7 +57,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
  function differences(existing,fields,keys){return keys.filter(k=>!existing||!descriptiveFields.has(k)).filter(k=>fields[k]!==undefined&&String(fields[k]).trim()!==''&&!sameValue(k,existing?.[k]??'',fields[k])).map(field=>({field,before:existing?.[field]??'',after:String(fields[field]).trim()}));}
  function buildPlan(upload,overrides={}){
   const evidenceSnapshot=all('evidence'),sourceSnapshot=all('sources');
-  const rows=[],warn=[...(upload.warnings||[])],vs=vehicles(),ds=all('drivers').filter(usableDriver),seen=new Map();
+  const rows=[],warn=[...(upload.warnings||[])],vs=vehicles(),ds=all('drivers').filter(usableDriver),seen=new Map(),matches=createDriverNameMatcher();
   for(let i=0;i<upload.parsed.length;i++){
    const input=upload.parsed[i],key='row-'+i,o=overrides[key]||{};const f={...input.fields};if(input.kind==='vehicle'&&!['bancorp','moventum'].includes(upload.sourceId)){const hit=vs.filter(v=>v.vin===f.vin);if(hit.length===1&&evidenceSnapshot.some(e=>e.vehicleId===hit[0].id&&['bancorp','moventum'].includes(e.sourceId)&&currentEvidence(e,sourceSnapshot))){for(const k of ['registrationExpiry','plate','plateState'])delete f[k];}}
    if(o.vin!==undefined&&input.kind==='vehicle'){f.vin=normalized(o.vin).replace(/\s/g,'');}
@@ -59,7 +65,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
    let candidates=[];
    if(input.kind==='driver'||input.kind==='insuredDriver'){
     if(!f.name){row.status='blocked';row.message='Driver name missing.';rows.push(row);continue;}
-    candidates=findDrivers(f);if(o.targetId){const chosen=ds.find(d=>d.id===o.targetId);if(!chosen)fail('Selected driver no longer exists.');candidates=[chosen];}
+    candidates=matchExistingDrivers(ds,f,matches);if(o.targetId){const chosen=ds.find(d=>d.id===o.targetId);if(!chosen)fail('Selected driver no longer exists.');candidates=[chosen];}
     if(candidates.length>1){row.status='blocked';row.message='Driver identifiers match more than one existing driver. Select the correct record and recheck.';row.candidates=candidates.map(d=>({id:d.id,label:d.name+' · '+(d.employeeId||'No employee number')}));}
     else if(candidates.length===1){const d=candidates[0];row.targetId=d.id;row.targetVersion=d.version;row.changes=input.kind==='insuredDriver'?[]:differences(d,f,driverKeys);row.status=row.changes.length?'changes':'matched';row.message=input.kind==='insuredDriver'?'Name listed in supplied insurance source; this does not approve driving.':'Existing driver matched; no duplicate will be created.';}
     else if(!o.targetId&&ds.some(d=>!d.mergedInto&&likelyDriverName(d,f.name))){row.status='blocked';row.message='Likely existing driver: review the suggested match before adding a person.';row.candidates=ds.filter(d=>!d.mergedInto&&likelyDriverName(d,f.name)).map(d=>({id:d.id,label:d.name+' · '+(d.employeeId||'No employee number')}));}
@@ -120,15 +126,15 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
   return {insuranceComparison:upload.sourceId==='drivers'?compareInsurance(currentDrivers(),rows,overrides):undefined,rows,warnings:warn,missingVehicleIds:['cc','driverSystem','drivers'].includes(upload.sourceId)?[]:missingVehicleIds,missingDriverIds};
  }
  function saveAutomaticMatches(upload){
-  const beforeDrivers=upload.sourceId==='drivers'?all('drivers'):[];
+  const beforeDrivers=upload.sourceId==='drivers'?all('drivers'):[],insuranceDrivers=[...beforeDrivers],matches=createDriverNameMatcher();
   if(upload.sourceId==='drivers'&&!upload.insuranceUndo)upload.insuranceUndo={drivers:legacyUndo(upload)};
   for(const kind of ['evidence','driverEvidence'])for(const e of all(kind).filter(e=>e.uploadId===upload.id&&e.automatic))put(kind,{...e,active:false});
   if(upload.sourceId==='drivers')for(const row of upload.rows.filter(r=>r.kind==='insuredDriver'&&r.status!=='blocked')){
-   const hits=all('drivers').filter(d=>!d.mergedInto&&driverNameMatches(d,row.fields.name));
    if(!row.targetId){
+    const hits=insuranceDrivers.filter(d=>matches(d,row.fields.name));
     if(hits.length>1){row.status='blocked';row.message='Multiple possible driver identities. Choose the correct record before adding.';continue;}
     const d=hits[0]||{...newDriver(row.fields),insuranceAdded:true,createdBySource:'Insurance upload'};
-    if(!hits.length){put('drivers',d);audit('Insurance driver added',null,d.name+' added from '+upload.filename+'. CC membership is checked separately.');}
+    if(!hits.length){put('drivers',d);insuranceDrivers.push(d);audit('Insurance driver added',null,d.name+' added from '+upload.filename+'. CC membership is checked separately.');}
     row.targetId=d.id;row.targetVersion=d.version;
    }
    const old=get('drivers',row.targetId);
@@ -154,13 +160,13 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
    }
    if(!row.changes.length){row.status='matched';row.message='Updated from the authoritative source automatically.';row.targetVersion=get(row.kind==='driver'?'drivers':'vehicles',row.targetId).version;}
   }
-  const activeIds=new Set(currentDrivers().map(d=>d.id)),openIssues=all('issues').filter(i=>i.status==='Open'),uploadSources=new Map(all('uploads').map(u=>[u.id,u.sourceId]));
+  const activeIds=new Set(currentDrivers().map(d=>d.id)),openIssues=all('issues').filter(i=>i.status==='Open'),sourceByUpload=new Map(uploadSources().map(u=>[u.id,u.sourceId]));
   for(const row of upload.rows){
    const safe=row.status==='matched'&&row.targetId&&!row.manuallyMatched&&!upload.overrides?.[row.key]?.targetId&&!row.assignmentConflict&&(['vehicle','driver','insuredDriver','samsara'].includes(row.kind)||row.kind==='accounting'&&row.match==='Confirmed accounting match')&&(row.kind!=='driver'||activeIds.has(row.targetId));
    row.automatic=!!safe;if(!safe)continue;
    const record={id:'source-'+upload.id+'-'+row.key,uploadId:upload.id,sourceId:upload.sourceId,locator:row.locator,fields:row.fields,raw:{...row.raw,...(row.kind==='accounting'?row.fields:{})},automatic:true,active:true,recordedAt:now()};
    if(['driver','insuredDriver'].includes(row.kind))put('driverEvidence',{...record,driverId:row.targetId});
-   else {put('evidence',{...record,vehicleId:row.targetId,reportedVin:row.fields.vin||'',match:['samsara','accounting'].includes(row.kind)?row.match:'Exact VIN',...(row.kind==='accounting'?{confirmedVin:get('vehicles',row.targetId).vin}:{})});for(const issue of openIssues.filter(i=>i.vehicleId===row.targetId&&i.status==='Open'&&(i.sourceId===upload.sourceId||uploadSources.get(i.uploadId)===upload.sourceId)&&(i.field==='sourcePresence'||i.after!==undefined&&sameValue(i.field,get('vehicles',row.targetId)[i.field],i.after)&&sameValue(i.field,row.fields[i.field],i.after))))put('issues',{...issue,status:'Resolved',resolution:'Exact source match automatically confirmed.',resolvedAt:now()});}
+   else {put('evidence',{...record,vehicleId:row.targetId,reportedVin:row.fields.vin||'',match:['samsara','accounting'].includes(row.kind)?row.match:'Exact VIN',...(row.kind==='accounting'?{confirmedVin:get('vehicles',row.targetId).vin}:{})});for(const issue of openIssues.filter(i=>i.vehicleId===row.targetId&&i.status==='Open'&&(i.sourceId===upload.sourceId||sourceByUpload.get(i.uploadId)===upload.sourceId)&&(i.field==='sourcePresence'||i.after!==undefined&&sameValue(i.field,get('vehicles',row.targetId)[i.field],i.after)&&sameValue(i.field,row.fields[i.field],i.after))))put('issues',{...issue,status:'Resolved',resolution:'Exact source match automatically confirmed.',resolvedAt:now()});}
   }
   saveCCAssignments(upload);
   if(upload.sourceId==='drivers')for(const d of all('drivers')){
@@ -209,7 +215,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT}){
 
   const sourceBefore=get('sources',upload.sourceId);
   if(!uploadId&&sourceBefore.pendingUploadId)fail('Cancel or finish the pending upload before uploading a replacement.',409);if(sourceBefore.lastAcceptedHash===upload.hash&&!upload.warnings.includes('File content is identical to the last accepted upload. Check the report date before treating it as a new monthly report.'))upload.warnings.push('File content is identical to the last accepted upload. Check the report date before treating it as a new monthly report.');
-  const undoKinds=['vehicles','drivers','issues','evidence','driverEvidence','assignmentEvidence'];const undoBefore=Object.fromEntries(undoKinds.map(k=>[k,all(k)]));
+  const undoKinds=['vehicles','drivers','issues','evidence','driverEvidence','assignmentEvidence'];const undoBefore=upload.sourceId==='drivers'?{}:Object.fromEntries(undoKinds.map(k=>[k,all(k)]));
   const plan=buildPlan(upload,overrides);upload={...upload,...plan,overrides,fingerprint:fingerprint(),previewedAt:now()};
   tx(()=>{put('uploads',upload);const source=get('sources',upload.sourceId);put('sources',{...source,lastUploadedAt:upload.uploadedAt,lastFilename:upload.filename,pendingUploadId:upload.id,status:'Pending review'});saveAutomaticMatches(upload);syncAssetCoverage();if(upload.sourceId!=='drivers'){upload.sourceUndo??=[];for(const k of undoKinds)for(const after of all(k)){const before=undoBefore[k].find(x=>x.id===after.id);if(JSON.stringify(before)===JSON.stringify(after))continue;const prior=upload.sourceUndo.find(x=>x.kind===k&&x.id===after.id);if(prior){for(const key of new Set([...Object.keys(before||{}),...Object.keys(after)])){if(JSON.stringify(before?.[key])!==JSON.stringify(after[key])){if(Object.hasOwn(after,key))prior.after[key]=after[key];else delete prior.after[key];}}}else upload.sourceUndo.push({kind:k,id:after.id,before:before||null,after});}put('uploads',upload);}});
   const noExceptions=upload.rows.length>0&&upload.rows.every(r=>r.automatic||r.kind==='assignment'&&r.status==='matched'&&!r.assignmentConflict)&&!upload.missingVehicleIds.length&&!upload.missingDriverIds.length;
