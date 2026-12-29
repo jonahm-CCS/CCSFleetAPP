@@ -1,3 +1,4 @@
+import {derivePhotoKey,photoClient,photoPickerMarkup,mountPhotoPicker,savePhotoQueue} from './asset-photos.js?v=1';
 import {buildDeviceWelcomeLetter,deviceWelcomeValues,welcomeLetterFilename} from './device-welcome-letter.js?v=1';
 import {valueKeys,valuation,comparable,deviceValueCents,deviceValueSummary,valueMoney,retailerUrl,safePriceUrl,phoneValuationFromImei,phoneMissingImei} from './device-valuation.js?v=3';
 const statuses=['Active','Inactive','Unknown'];
@@ -88,6 +89,7 @@ export async function deviceAccess(key){
  // Only send the authentication half. The wrapping half stays in this browser.
  const proof=Array.from(material.slice(32),x=>x.toString(16).padStart(2,'0')).join('');
  const wrapping=await crypto.subtle.importKey('raw',material.slice(0,32),'AES-GCM',false,['decrypt']);
+ const photoKey=await derivePhotoKey(material.slice(0,32));
  material.fill(0);
  async function open(request){
  const rows=await request({proof});
@@ -109,7 +111,7 @@ export async function deviceAccess(key){
   const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(String(id))},aes,raw);
   return btoa(String.fromCharCode(...iv,...new Uint8Array(ciphertext)));
  }
- return {proof,records,encrypt};
+ return {proof,records,encrypt,photoKey};
  }
  return {proof,open};
 }
@@ -174,6 +176,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   showSmall(d?'Edit device':'Add device',`<form id="device-detail" autocomplete="off" class="stack">
    <label>Status<select name="status">${choices(statuses,d?.status||'Unknown')}</select></label>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:16px">${inputs}</div>
+   ${photoPickerMarkup(true)}
    <section class="stack" style="border:1px solid #487991;border-radius:10px;padding:14px">
     <h3>Device value · online price estimate</h3>
     <label>Manufacturer and exact model<input name="deviceModel" value="${esc(estimate['Device Model'])}" placeholder="e.g. iPhone 16 128 GB or Lenovo IdeaPad 3i"></label>
@@ -189,6 +192,7 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
    <div role="alert" style="color:#ff9096"></div>
    <div style="display:flex;gap:10px"><button type="button" data-cancel-device>Cancel</button><button type="submit" class="primary" style="flex:1">${d?'Save changes':'Add device'}</button></div></form>`);
   const form=small.querySelector('#device-detail');
+  const picker=mountPhotoPicker(form.querySelector('[data-asset-photo-picker]'),{isCurrent:()=>current===session&&small.open});
   const modelInput=form.elements.deviceModel,valueInput=form.elements.estimateValue,sourceInput=form.elements.priceSource,dateInput=form.elements.priceDate,basisInput=form.elements.priceBasis;
   const priceStatus=form.querySelector('[data-price-status]');
   let modelSource=estimate['Model Source']||'';
@@ -246,6 +250,8 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
      error.textContent='Another device already has this '+k+'. Check the existing device before saving.';return;
     }
    }
+   if(picker.busy()){error.textContent="Wait for photos to finish preparing.";return}
+   const pendingPhotos=picker.pending();
    form.inert=true;
    try{
     const id=d?.id??Math.max(...current.records.map(x=>x.id))+1;
@@ -256,16 +262,21 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
     if(current!==session)return;
     if(d)Object.assign(d,result,{fields});
     else{current.records.unshift({...result,fields});query='';filter='All devices'}
+    const savedRecord=d||current.records.find(x=>x.id===id);
+    const photoResult=await savePhotoQueue(photoClient(current,endpoint.replace('company-devices','asset-photos'),'device',id),pendingPhotos,()=>current===session);
+    if(current!==session)return;
     updatedAt=new Date().toISOString();
     if(form.isConnected)small.close();
     render();
     const saved=d?'Device updated':'Device added';
-    if(notice&&delivery!=='sent')showSmall(saved,'<p>The device was saved. Slack delivery could not be confirmed. Check #technology-requests before following up.</p>');
-    else toast(saved+(delivery==='sent'?' · Sent to #technology-requests':''));
+    if(photoResult.failed.length){details(savedRecord,photoResult.failed);toast(saved+' · '+photoResult.failed.length+' photo(s) not saved; retry in Photos'+(notice&&delivery!=='sent'?' · Slack delivery unconfirmed':''));}
+    else if(notice&&delivery!=='sent')showSmall(saved,'<p>The device was saved. Slack delivery could not be confirmed. Check #technology-requests before following up.</p>');
+    else toast(saved+(photoResult.saved?' · '+photoResult.saved+' photo(s) saved':'')+(delivery==='sent'?' · Sent to #technology-requests':''));
    }catch(err){error.textContent=err.message}finally{form.inert=false}
   };
  }
- function details(d){
+ function details(d,initialPhotos=[]){
+  const photoSession=session;
   const estimate=valuation(d.fields), source=safePriceUrl(estimate['Price Source']),modelSource=safePriceUrl(estimate['Model Source']);
   const user=norm(d.fields['Assigned User']);
   const matches=drivers().filter(x=>user&&norm(x.name)===user&&!x.mergedInto);
@@ -277,12 +288,14 @@ export function deviceRegistry({content,small,showSmall,esc,toast,render,drivers
   ${matches.length===1?`<button class="link" data-edit-driver="${esc(matches[0].id)}">Open driver record →</button>`:''}</div>
   <button class="primary" data-edit-device>Edit device</button><div>Current status · <b style="color:${colors[d.status]}">${d.status}</b></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">${statuses.map(s=>`<button data-status-device="${s}" style="border-color:${colors[s]};color:${colors[s]}" ${s===d.status?'disabled':''}>${s}</button>`).join('')}</div>
+  ${photoPickerMarkup()}
   <h3>Device valuation</h3><div><strong>${esc(valueMoney(deviceValueCents(d.fields)))}</strong> · ${esc(estimate['Device Model']||'Model not recorded')}</div>
   <p class="muted">${esc(estimate['Price Basis']||'No comparable price recorded')}${estimate['Price Checked']?' · '+esc(estimate['Price Checked']):''}</p>
   ${modelSource?`<a href="${esc(modelSource)}" target="_blank" rel="noopener noreferrer">Model identification (IMEI type code) ↗</a>`:''}
   ${source?`<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">View price source ↗</a>`:''}
   <h3>Device information</h3><dl style="display:grid;grid-template-columns:38% 1fr;gap:14px;overflow-wrap:anywhere">${Object.entries(d.fields).filter(([k])=>!valueKeys.includes(k)).map(([k,v])=>`<dt class="muted">${k==="Task"?"Initial task":esc(k)}</dt><dd style="margin:0">${v&&secret(k)?`<button data-reveal-device="${esc(k)}">Reveal</button><span></span>`:esc(v||'—')}</dd>`).join('')}</dl></div>`);
   const panel=small.querySelector('#device-detail');
+  mountPhotoPicker(panel.querySelector('[data-asset-photo-picker]'),{client:photoClient(photoSession,endpoint.replace('company-devices','asset-photos'),'device',d.id),initial:initialPhotos,isCurrent:()=>photoSession===session&&small.open});
   panel.onclick=async e=>{
    resetTimer();
    const b=e.target.closest('button');if(!b)return;

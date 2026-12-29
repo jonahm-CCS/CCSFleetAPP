@@ -1,3 +1,4 @@
+import {derivePhotoKey,photoClient,photoPickerMarkup,mountPhotoPicker,savePhotoQueue} from './asset-photos.js?v=1';
 const encoder=new TextEncoder();
 const decoder=new TextDecoder();
 const bytesToBase64=bytes=>btoa(String.fromCharCode(...bytes));
@@ -19,8 +20,9 @@ export async function supplyAccess(password){
  // Domain separation: warehouse access notes have their own key, not the device wrapping key.
  const root=await crypto.subtle.importKey('raw',material.slice(0,32),'HKDF',false,['deriveKey']);
  const key=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:encoder.encode('ccs-company-supplies-v1'),info:encoder.encode('warehouse-access-notes')},root,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+ const photoKey=await derivePhotoKey(material.slice(0,32));
  material.fill(0);
- return {proof,async encrypt(value,id){
+ return {proof,photoKey,async encrypt(value,id){
   if(!value.trim())return '';
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const payload=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(id)},key,encoder.encode(value.trim()));
@@ -107,7 +109,7 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
  function warehouseView(){
   const w=warehouse(),items=itemsFor(w.id),s=supplySummary(state,[w]);
   const details=`<section class="card supply-card"><div class="card-head"><div><h2>${esc(w.name)}</h2><p>${esc(region().name)} · ${esc(w.kind)}</p></div>${button('Edit location','warehouse-edit',w.id)}</div><div class="supply-info-grid"><div class="supply-info"><span>Location name</span><strong>${esc(w.name)}</strong></div><div class="supply-info"><span>Address</span><strong>${esc(w.address||'Not recorded')}</strong></div><div class="supply-info"><span>Phone numbers</span><strong>${esc(w.phones||'Not recorded')}</strong></div><div class="supply-info"><span>Access information</span><strong id="supply-access-text">${w.access?'Protected · hidden':'Not recorded'}</strong>${w.access?button('Reveal access info','reveal-access',w.id):''}</div></div></section>`;
-  return details+`<section class="card supply-card"><div class="card-head"><div><h2>${w.kind==='Office'?'Office supplies':'Warehouse inventory'}</h2><p>${items.length} supply categories · ${stockCaption(s)}${s.expected?' · '+s.expected+' expected / not counted':''}</p></div><div class="supply-actions">${button('Export location inventory CSV ↓','export-inventory')}${button('+ Add supplies','receive',w.id,true)}${button('Record delivery','deliver',w.id,true)}</div></div>${s.unverified?`<div class="supply-notice">Expected categories start at 0 until supplies are received or a physical count is recorded. Unverified quantities should be confirmed before reconciliation.</div>`:''}<div class="table-wrap"><table class="supply-inventory-table"><thead><tr><th>Supply category / variant</th><th>On hand</th><th>Expected unit cost</th><th>On-hand value</th><th>Stock status</th><th>Actions</th></tr></thead><tbody>${items.map(i=>`<tr><td><b>${esc(i.name)}</b>${i.variant?`<small>${esc(i.variant)}</small>`:''}</td><td><strong>${number(i.quantity)}</strong></td><td>${money(i.unitCostCents)}</td><td>${money(stockValue(i))}</td><td><span class="supply-status ${i.placeholder?'supply-status-expected':isLow(i)?'supply-status-low':''}">${i.placeholder?'Expected / not counted':i.quantity===0?'Out of stock':isLow(i)?'Low stock':'In stock'}</span>${i.categoryId?'<small>Standard category</small>':'<small>Location category</small>'}${!i.verified&&!i.placeholder?'<small>Balance unverified</small>':''}</td><td><div class="supply-row-actions">${button('Add stock','receive-item',i.id)}${button('Count / edit','count',i.id)}</div></td></tr>`).join('')||'<tr><td colspan="6" class="empty">No supply categories recorded. Use Add supplies to create an expected supply.</td></tr>'}</tbody></table></div></section>`;
+  return details+`<section class="card supply-card"><div class="card-head"><div><h2>${w.kind==='Office'?'Office supplies':'Warehouse inventory'}</h2><p>${items.length} supply categories · ${stockCaption(s)}${s.expected?' · '+s.expected+' expected / not counted':''}</p></div><div class="supply-actions">${button('Export location inventory CSV ↓','export-inventory')}${button('+ Add supplies','receive',w.id,true)}${button('Record delivery','deliver',w.id,true)}</div></div>${s.unverified?`<div class="supply-notice">Expected categories start at 0 until supplies are received or a physical count is recorded. Unverified quantities should be confirmed before reconciliation.</div>`:''}<div class="table-wrap"><table class="supply-inventory-table"><thead><tr><th>Supply category / variant</th><th>On hand</th><th>Expected unit cost</th><th>On-hand value</th><th>Stock status</th><th>Actions</th></tr></thead><tbody>${items.map(i=>`<tr><td><b>${esc(i.name)}</b>${i.variant?`<small>${esc(i.variant)}</small>`:''}</td><td><strong>${number(i.quantity)}</strong></td><td>${money(i.unitCostCents)}</td><td>${money(stockValue(i))}</td><td><span class="supply-status ${i.placeholder?'supply-status-expected':isLow(i)?'supply-status-low':''}">${i.placeholder?'Expected / not counted':i.quantity===0?'Out of stock':isLow(i)?'Low stock':'In stock'}</span>${i.categoryId?'<small>Standard category</small>':'<small>Location category</small>'}${!i.verified&&!i.placeholder?'<small>Balance unverified</small>':''}</td><td><div class="supply-row-actions">${button('Add stock','receive-item',i.id)}${button('Count / edit','count',i.id)}${button('Photos','photos',i.id)}</div></td></tr>`).join('')||'<tr><td colspan="6" class="empty">No supply categories recorded. Use Add supplies to create an expected supply.</td></tr>'}</tbody></table></div></section>`;
  }
  function breadcrumbs(){return `<div class="supply-breadcrumb">${button('All regions','home')}${regionId?`<span>/</span>${button(esc(region().name),'region',regionId)}`:''}${warehouseId?`<span>/</span><strong>${esc(warehouse().name)}</strong>`:''}</div>`}
  function ledgerRows(){return supplyHistoryRows(state,{regionId:ledgerRegion,warehouseId:ledgerWarehouse,search,deliveries:tab==='deliveries'})}
@@ -133,7 +135,13 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
  const date=()=>field('Date','date',today(),'type="date" required');
  const note=(label='Notes (optional)',required=false)=>area(label,'note','',`maxlength="500" rows="2" ${required?'required':''}`);
  function form(title,action,body,submit,id=''){
-  showSmall(title,`<form data-supply-dialog id="supply-form" class="stack" autocomplete="off" data-action="${action}" data-id="${esc(id)}" data-request="${crypto.randomUUID()}">${body}<div role="alert" class="supply-form-error"></div><div class="supply-actions"><button type="button" data-supply-cancel>Cancel</button><button type="submit" class="primary">${submit}</button></div></form>`);
+  showSmall(title,`<form data-supply-dialog id="supply-form" class="stack" autocomplete="off" data-action="${action}" data-id="${esc(id)}" data-request="${crypto.randomUUID()}">${body}${action==='receive'?photoPickerMarkup(true):''}<div role="alert" class="supply-form-error"></div><div class="supply-actions"><button type="button" data-supply-cancel>Cancel</button><button type="submit" class="primary">${submit}</button></div></form>`);
+ }
+ function photosModal(item,initial=[]){
+  if(!item)return;
+  const current=session,w=state.warehouses.find(x=>x.id===item.warehouseId);
+  showSmall('Supply photos',`<div data-supply-dialog class="stack"><h3>${esc(itemLabel(item))}</h3><p class="muted">${esc(w?.name||'')}</p>${photoPickerMarkup()}</div>`);
+  mountPhotoPicker(small.querySelector('[data-asset-photo-picker]'),{client:photoClient(current,endpoint.replace('company-supplies','asset-photos'),'supply',item.id),initial,isCurrent:()=>current===session&&small.open});
  }
  function regionForm(){form('Add region','region',field('Region name','name','','required maxlength="100" placeholder="Region 6 (example)"'),'Add region')}
  async function warehouseForm(existing,selectedRegion){
@@ -168,6 +176,7 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
   const locked=item?`<div class="supply-receipt-item"><span>Selected supply</span><strong>${esc(itemLabel(item))}</strong><small>${number(item.quantity)} on hand · ${esc(w.name)}</small></div><input type="hidden" name="itemId" value="${esc(item.id)}">`:`<p><b>${esc(w.name)}</b></p><label>Supply<select name="itemId" id="supply-item-select"><option value="">+ Create a new supply category</option>${options}</select></label><div id="supply-new-fields" class="stack">${field('Supply category name','name','','maxlength="120" placeholder="e.g. Trash can" required')}${field('Size / variant (optional)','variant','','maxlength="80" placeholder="e.g. Large"')}${field('Low stock threshold','lowStock','0','type="number" min="0" max="1000000" step="1" required')}<label>Add category to<select name="scope" required><option value="location">This ${locationType} only — ${esc(w.name)}</option><option value="all">All warehouses and offices (including future locations)</option></select></label><p class="muted">When you select all locations, any starting stock is added only here. Other locations receive zero-unit placeholders.</p></div>`;
   form(item?'Add stock':'Add supplies','receive',`${locked}<div class="supply-form-grid"><label><span id="supply-receipt-quantity-label">${item?'Quantity to add':'Starting quantity at this location'}</span><input type="number" name="quantity" value="${item?1:0}" min="${item?1:0}" max="1000000" step="1" required></label>${field('Expected unit cost ($) — editable','receiptCost',item?(item.unitCostCents/100).toFixed(2):'0.00','type="number" min="0" max="1000000" step="0.01" required')}</div><p id="supply-receipt-cost-hint" class="muted">${esc(receiptCostHint(item))}</p><div class="supply-receipt-total"><span>Receipt total</span><strong id="supply-receipt-total">${money(item?.unitCostCents||0)}</strong><small id="supply-receipt-total-note">This purchase price becomes the estimate for the next stock receipt.</small></div><div id="supply-receipt-details" class="stack"><div class="supply-form-grid">${date()}${actor()}</div>${note('Receipt notes (optional)')}</div>`,item?'Add to '+locationType:'Create category',w.id);
   const receiptForm=small.querySelector('#supply-form');receiptForm.dataset.receiptMode=item?'existing':'new';receiptForm.dataset.locationType=locationType;
+  const current=session;receiptForm.photoPicker=mountPhotoPicker(receiptForm.querySelector('[data-asset-photo-picker]'),{isCurrent:()=>current===session&&small.open});
   if(item)receiptForm.dataset.lockedItem=item.id;
   updateReceiptTotal(receiptForm);
  }
@@ -251,6 +260,7 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
    else if(action==='warehouse-edit')await warehouseForm(state.warehouses.find(w=>w.id===id));
    else if(action==='receive')receiveForm(state.warehouses.find(w=>w.id===id));
    else if(action==='receive-item'){const i=state.items.find(i=>i.id===id);receiveForm(state.warehouses.find(w=>w.id===i.warehouseId),i)}
+   else if(action==='photos')photosModal(state.items.find(i=>i.id===id));
    else if(action==='count')countForm(state.items.find(i=>i.id===id));
    else if(action==='deliver')deliverForm(state.warehouses.find(w=>w.id===id));
    else if(action==='movement')movementDetails(state.movements.find(m=>m.id===id));
@@ -274,6 +284,8 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
  small.addEventListener('submit',async e=>{
   const f=e.target;if(f.id!=='supply-form')return;e.preventDefault();e.stopPropagation();if(!session||f.inert)return;resetTimer();
   const current=session,v=Object.fromEntries(new FormData(f)),action=f.dataset.action,id=f.dataset.id,requestId=f.dataset.request,err=f.querySelector('[role=alert]');
+  if(f.photoPicker?.busy()){err.textContent='Wait for photos to finish preparing.';return}
+  const pendingPhotos=f.photoPicker?.pending()||[];
   f.inert=true;err.textContent='';
   try{
    let op={requestId,action,...v};
@@ -285,8 +297,14 @@ export function supplyRegistry({content,small,showSmall,esc,toast,render,endpoin
    const next=await request(current,op);if(current!==session)return;assign(next);
    if(action==='warehouse'){regionId=v.regionId;warehouseId=id||requestId;tab='inventory'}
    if(action==='region'){regionId=requestId;warehouseId='';tab='inventory'}
+   const photoNorm=x=>lower(x).trim().replace(/\s+/g,' ');
+   const photoItem=action==='receive'?(op.itemId?state.items.find(i=>i.id===op.itemId):state.items.find(i=>i.warehouseId===id&&photoNorm(i.name)===photoNorm(v.name)&&photoNorm(i.variant)===photoNorm(v.variant))):null;
+   const photoResult=photoItem?await savePhotoQueue(photoClient(current,endpoint.replace('company-supplies','asset-photos'),'supply',photoItem.id),pendingPhotos,()=>current===session):{saved:0,failed:pendingPhotos};
+   if(current!==session)return;
    if(small.open&&f.isConnected)small.close();render();
-   toast(op.action==='category'?(v.scope==='all'?'Standard category added to all locations':'Supply category added to this location')+(op.initialQuantity>0?' and starting stock recorded.':'.'):action==='deliver'?(v.destinationType==='CCS location'?'Stock transferred and delivery recorded.':'Delivery recorded. Location stock updated.'):action==='receive'?'Supplies added to location.':action==='count'?'Physical stock count saved.':'Location directory updated.');
+   if(photoResult.failed.length){if(photoItem)photosModal(photoItem,photoResult.failed);toast('Supply saved · '+photoResult.failed.length+' photo(s) not saved; '+(photoItem?'retry in Photos.':'reopen the item and upload again.'));return}
+
+   toast((op.action==='category'?(v.scope==='all'?'Standard category added to all locations':'Supply category added to this location')+(op.initialQuantity>0?' and starting stock recorded.':'.'):action==='deliver'?(v.destinationType==='CCS location'?'Stock transferred and delivery recorded.':'Delivery recorded. Location stock updated.'):action==='receive'?'Supplies added to location.':action==='count'?'Physical stock count saved.':'Location directory updated.')+(photoResult.saved?' · '+photoResult.saved+' photo(s) saved':''));
   }catch(error){
    if(current!==session)return;
    if(error.status===409){err.textContent=error.message+' Close this form, refresh supplies, then reopen it.'}
