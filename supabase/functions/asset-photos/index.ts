@@ -20,14 +20,19 @@ Deno.serve(async req=>{
   const {data:allowed,error:authError}=await db.from('company_devices').select('id').eq('id',1).eq('access_hash',hash).maybeSingle();
   if(authError)throw authError;if(!allowed)return reply({error:'Unlock the company workspace.'},403);
   const {kind,ownerId,action,id,ciphertext}=b;
-  if(!['device','supply'].includes(kind)||typeof ownerId!=='string'||!/^[a-z0-9-]{1,80}$/i.test(ownerId)||!['list','get','add','delete'].includes(action))return reply({error:'Invalid photo request.'},400);
+  if(!['device','supply','vehicle','inspection'].includes(kind)||typeof ownerId!=='string'||!/^[a-z0-9-]{1,80}$/i.test(ownerId)||!['list','get','add','delete'].includes(action))return reply({error:'Invalid photo request.'},400);
   // Verify an actual inventory record before permitting access to its photos.
   if(kind==='device'){
    if(!/^\d{1,10}$/.test(ownerId)||Number(ownerId)>2147483647)return reply({error:'Invalid device.'},400);
    const {data,error}=await db.from('company_devices').select('id').eq('id',Number(ownerId)).eq('access_hash',hash).maybeSingle();if(error)throw error;if(!data)return reply({error:'Device not found.'},404);
-  }else{
+  }else if(kind==='supply'){
    const {data,error}=await db.from('company_supplies_state').select('payload').eq('id',1).single();if(error)throw error;
    if(!data.payload.items?.some((item:any)=>item.id===ownerId))return reply({error:'Supply not found.'},404);
+  }else{
+   // Check the real fleet owner without loading the entire shared payload.
+   const collection=kind==='vehicle'?'vehicles':'inspections';
+   const {data,error}=await db.from('fleet_state').select('id').eq('id',1).contains('payload',{records:{[collection]:[{id:ownerId}]}}).maybeSingle();
+   if(error)throw error;if(!data)return reply({error:kind==='vehicle'?'Vehicle not found.':'Inspection not found.'},404);
   }
   const scoped=()=>db.from('asset_photos').select(metadata).eq('kind',kind).eq('owner_id',ownerId);
   if(action==='list'){const {data,error}=await scoped().order('created_at',{ascending:false});if(error)throw error;return reply({photos:data});}

@@ -31,5 +31,5 @@ export function createWorkspaceSession({deriveDevices,deriveSupplies,connectDevi
   const promise=connect(current,attempt).finally(()=>{if(pending===promise)pending=null});
   pending=promise;return promise;
  }
- return {unlock,refresh,lock,isUnlocked};
+ return {unlock,refresh,lock,isUnlocked,photoAccess:()=>credentials?.supplies??null};
 }

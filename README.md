@@ -28,3 +28,7 @@ The database, storage bucket, and Edge Function are deployed. The frontend is pu
 ## Checks
 
 Run `npm install` then `npm test` with Node 24. Tests cover migration parity, version conflicts, uploads, aliases, crash history, and invalid input. Live Edge Function and browser OCR tests must pass before publication.
+
+## Vehicle and inspection photos
+
+The Photos tab and physical Verification form share a vehicle's encrypted photo gallery. The inspection completion form has a separate gallery for the inspection record; completed inspections can reopen those photos from the inspection list or vehicle photo history. Each record supports 12 images. Capture or upload photos, then select Save photos before saving verification or an inspection. The existing completed-inspection document remains required. Viewing, adding and deleting photos requires the existing company workspace password. Photos are encrypted client-side, scoped to their actual asset/inspection ID, and are not included in the shared fleet bootstrap. Apply the vehicle/inspection photo migration and deploy the updated asset-photos function before publishing the frontend.
