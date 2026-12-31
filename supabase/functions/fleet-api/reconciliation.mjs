@@ -1,3 +1,4 @@
+import {buildSourceSummary} from './source-summary.mjs';
 import {isRetiredInsuranceSource,RETIREMENT_REASON} from './vehicle-insurance-policy.mjs';
 import {matchExistingDrivers,usableDriver} from './driver-matching.mjs';
 import {descriptiveFields,currentEvidence} from './review-policy.mjs';
@@ -222,13 +223,13 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT,uploadSourc
   if(noExceptions){commit({uploadId:upload.id,confirmed:true});upload=get('uploads',upload.id);upload.automaticallyAccepted=true;put('uploads',upload);audit('Automatic source match',null,`${upload.filename}: all rows matched without changes.`);}
   return publicPreview(upload);
  }
- function publicPreview(u){return {automaticallyAccepted:!!u.automaticallyAccepted,automaticCount:u.rows.filter(r=>r.automatic).length,insuranceComparison:u.sourceId==='drivers'?compareInsurance(currentDrivers(),u.rows,u.overrides):undefined,id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,rows:u.rows,warnings:u.warnings,missingVehicleIds:u.missingVehicleIds,missingDriverIds:u.missingDriverIds,overrides:u.overrides,status:u.status};}
+ function publicPreview(u){return {summary:u.status==='Accepted'?(u.summary||buildSourceSummary(u,{drivers:all('drivers'),vehicles:all('vehicles')})):undefined,automaticallyAccepted:!!u.automaticallyAccepted,automaticCount:u.rows.filter(r=>r.automatic).length,insuranceComparison:u.sourceId==='drivers'?compareInsurance(currentDrivers(),u.rows,u.overrides):undefined,id:u.id,sourceId:u.sourceId,filename:u.filename,uploadedAt:u.uploadedAt,rows:u.rows,warnings:u.warnings,missingVehicleIds:u.missingVehicleIds,missingDriverIds:u.missingDriverIds,overrides:u.overrides,status:u.status};}
  const newDriver=f=>({id:randomUUID(),...Object.fromEntries(driverKeys.map(k=>[k,String(f[k]||'').trim()])),version:1,createdAt:now(),updatedAt:now()});
  function commit({uploadId,decisions={},confirmed}){
   if(isRetiredInsuranceSource(get('uploads',uploadId).sourceId))fail(RETIREMENT_REASON,410);
   if(get('uploads',uploadId).sourceId==='driverSystem')fail('Only CC may maintain the Driver Register.');if(confirmed!==true)fail('Confirm the discrepancy review before saving.');const upload=get('uploads',uploadId);if(upload.status==='Canceled')fail('This upload was canceled.',409);if(upload.status==='Accepted')fail('Upload already accepted.',409);if(upload.fingerprint!==fingerprint())fail('Saved records changed after this preview. Click Recheck before confirming.',409);
   if(get('sources',upload.sourceId).pendingUploadId!==upload.id)fail('A newer upload exists for this source. Review the latest upload.',409);
-  const counts={driversAdded:0,vehiclesAdded:0,changed:0,evidence:0,kept:0},driverTargets=new Map();
+  const counts={driversAdded:0,vehiclesAdded:0,changed:0,evidence:0,kept:0},driverTargets=new Map();const beforeDrivers=all('drivers'),beforeVehicles=all('vehicles');
   const acceptedAssignments=new Set();for(const row of upload.rows.filter(r=>r.kind==='assignment'&&decisions[r.key]==='apply')){if(acceptedAssignments.has(row.targetId))fail('Two selected assignments target the same truck. Approve one driver per vehicle.');acceptedAssignments.add(row.targetId);}
   tx(()=>{
    for(const row of upload.rows){
@@ -294,7 +295,7 @@ export function setupReconciliation({all,get,put,tx,audit,clean,ROOT,uploadSourc
    }
    saveCCAssignments({...upload,rows:upload.rows.filter(r=>r.kind!=='assignment'||!['apply','ignore'].includes(decisions[r.key]))},driverTargets);
    for(const id of (assetSources.includes(upload.sourceId)?[]:upload.missingVehicleIds))put('issues',{id:randomUUID(),vehicleId:id,field:'sourcePresence',message:'Not present in latest source upload',details:`Not found in ${upload.filename}; no vehicle was deleted or disposed automatically.`,status:'Open',uploadId:upload.id});
-   put('uploads',{...upload,status:'Accepted',acceptedAt:now(),decisions,counts});const s=get('sources',upload.sourceId);put('sources',{...s,status:'Loaded',lastAcceptedAt:now(),lastAcceptedUploadId:upload.id,lastAcceptedHash:upload.hash,pendingUploadId:'',rowCount:upload.parsed.length,name:s.name,lastFilename:upload.filename,lastUploadedAt:upload.uploadedAt});audit('Source review',null,`${upload.filename} accepted: ${JSON.stringify(counts)}. Existing values changed only for approved rows.`);
+   const accepted={...upload,status:'Accepted',acceptedAt:now(),decisions,counts};accepted.summary=buildSourceSummary(accepted,{drivers:all('drivers'),vehicles:all('vehicles'),beforeDrivers,beforeVehicles});put('uploads',accepted);const s=get('sources',upload.sourceId);put('sources',{...s,status:'Loaded',lastAcceptedAt:now(),lastAcceptedUploadId:upload.id,lastAcceptedHash:upload.hash,pendingUploadId:'',rowCount:upload.parsed.length,name:s.name,lastFilename:upload.filename,lastUploadedAt:upload.uploadedAt});audit('Source review',null,`${upload.filename} accepted: ${JSON.stringify(counts)}. Existing values changed only for approved rows.`);
    syncAssetCoverage();
   });return counts;
  }

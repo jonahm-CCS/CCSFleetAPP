@@ -406,3 +406,22 @@ button.asset-value-component:hover,button.asset-value-component:focus-visible{ba
 .asset-photo-tile.asset-photo-enlarged img{height:auto;max-height:58vh;cursor:zoom-out}
 .asset-photo-tile small{color:#a9bfd0}
 .asset-photo-box [hidden]{display:none!important}
+
+/* Accepted source submission receipt */
+.source-receipt{display:grid;gap:20px}
+.source-receipt-banner{display:flex;align-items:center;gap:14px;padding:16px;border:1px solid #3e8a69;background:#12392e;border-radius:10px;color:#d5f5e2}
+.source-receipt-banner strong{display:block;font-size:16px}
+.source-receipt-banner small{display:block;margin-top:5px;color:#b6dac7}
+.source-receipt-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.source-receipt-metric{padding:16px;background:#142c3d;border:1px solid #3b586d;border-radius:10px;display:flex;flex-direction:column;gap:8px}
+.source-receipt-metric span{font-size:13px;color:#c0d1de}
+.source-receipt-metric strong{font-size:28px;color:#f3faff;font-variant-numeric:tabular-nums}
+.source-receipt-metric.good strong{color:#75e6aa}
+.source-receipt section h3{margin:0 0 10px}
+.source-summary-table{border:1px solid #3a5366;border-radius:8px;overflow:auto}
+.source-summary-table td{overflow-wrap:anywhere;max-width:380px}
+.source-receipt-attention{padding-left:22px;margin:0;display:grid;gap:10px}
+.source-receipt-attention ul{padding-left:18px;margin:3px 0}
+.source-receipt-attention li small{color:#a9bfd0}
+.source-receipt .form-footer{margin-top:0}
+@media(max-width:560px){.source-receipt-metric{padding:12px}.source-receipt-metric strong{font-size:23px}.source-receipt-banner{align-items:flex-start;flex-wrap:wrap}}
